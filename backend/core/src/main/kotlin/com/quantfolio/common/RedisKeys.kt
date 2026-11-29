@@ -76,6 +76,9 @@ object RedisKeys {
     const val DART_BACKFILL_LOCK = "lock:dart_backfill"
     const val DART_BACKFILL_LOCK_TTL_SECONDS = 6 * 3600L
 
+    /** 워커 배치별 마지막 실행 시각(ISO instant) — 기동 시 놓친 배치 판정용. 원본에 없는 새 키. */
+    fun workerLastRun(job: String): String = "worker:last_run:$job"
+
     /** 마지막 DB 백업 성공 시각(ISO) */
     const val BACKUP_LAST_SUCCESS = "backup:last_success_at"
 
