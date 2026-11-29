@@ -6,11 +6,16 @@ import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
 import org.springframework.core.env.Environment
+import org.springframework.test.context.bean.override.mockito.MockitoBean
 import kotlin.test.assertEquals
 
 @SpringBootTest
 @Import(ContainersConfig::class)
 class WorkerApplicationTest(@Autowired private val env: Environment) {
+    // 스케줄이 켜져 있다 — 컨텍스트가 1분 넘게 살면 따라잡기가 실제 외부 호출을 하므로 작업만 가짜로 바꾼다.
+    @MockitoBean lateinit var jobs: WorkerJobs
+    @MockitoBean lateinit var backup: DbBackup
+
     @Test
     fun loadsWithCoreConfig() {
         // 공용 설정(quantfolio-core.yml)을 import 해야 운영 DB 에서 baseline·스키마 검증이 동작한다.
