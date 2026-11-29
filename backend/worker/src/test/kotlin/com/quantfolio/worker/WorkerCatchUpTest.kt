@@ -25,12 +25,13 @@ import kotlin.test.assertEquals
 class WorkerCatchUpTest(@Autowired private val redis: StringRedisTemplate) {
     @MockitoBean lateinit var jobs: WorkerJobs
     @MockitoBean lateinit var backup: DbBackup
+    @MockitoBean lateinit var review: MonthlyReview
 
     private val kst = ZoneId.of("Asia/Seoul")
-    private val all = listOf("snapshot_kis_stock_master", "ingest_dividends", "check_fill_quality_drift", "backup_database", "backfill_dart")
+    private val all = listOf("snapshot_kis_stock_master", "ingest_dividends", "check_fill_quality_drift", "backup_database", "monthly_review", "backfill_dart")
 
     private fun at(s: String) = LocalDateTime.parse(s).atZone(kst).toInstant()
-    private fun schedule(now: String) = WorkerSchedule(jobs, backup, redis, Clock.fixed(at(now), ZoneId.of("UTC")))
+    private fun schedule(now: String) = WorkerSchedule(jobs, backup, review, redis, Clock.fixed(at(now), ZoneId.of("UTC")))
     private fun ranAt(job: String, s: String) = redis.opsForValue().set(RedisKeys.workerLastRun(job), at(s).toString())
     private fun lastRun(job: String) = redis.opsForValue().get(RedisKeys.workerLastRun(job))
 
@@ -72,6 +73,16 @@ class WorkerCatchUpTest(@Autowired private val redis: StringRedisTemplate) {
     }
 
     @Test
+    fun `monthly review is missed only once the first of the month 09 kst has passed`() {
+        othersDone("monthly_review", "2026-12-01T08:59:00")
+        ranAt("monthly_review", "2026-11-01T09:00:10")
+        schedule("2026-12-01T08:59:00").catchUpMissed()
+        verify(review, never()).run()
+        schedule("2026-12-01T09:01:00").catchUpMissed()
+        verify(review, times(1)).run()
+    }
+
+    @Test
     fun `a job with no record runs once and is then recorded`() {
         val s = schedule("2026-11-30T11:00:00")
         s.catchUpMissed()
@@ -80,6 +91,7 @@ class WorkerCatchUpTest(@Autowired private val redis: StringRedisTemplate) {
         verify(jobs, times(1)).ingestDividends()
         verify(jobs, times(1)).checkFillQualityDrift()
         verify(backup, times(1)).backup()
+        verify(review, times(1)).run()
         verify(jobs, times(1)).dartBackfill(anyInt(), anyInt())
     }
 

@@ -28,5 +28,6 @@ paths:
   넣지 말 것. 최근 미확정 날(휴장 0행)을 7일 확정 전까지 매번 다시 받아야 잠정 휴장 판정이 성립한다(`LocalTradingDays`).
 - **OpenDART 일 한도(20,000, 미실측)를 나눠 쓴다:** 05:00 `backfillDart` 예산 10,000 + 웹 원격 조회. 수동 `quantfolio.dart-backfill.from-year`
   를 같은 날 돌리면 한도를 다 쓰고, 설정을 남겨 두면 재기동마다 또 쓴다 — 끝나면 지운다. 겹침은 `RedisKeys.DART_BACKFILL_LOCK`.
-- **놓친 배치는 기동 1분 뒤 `catchUpMissed` 가 한 번 실행한다**(기록 `RedisKeys.workerLastRun`). 하루·주 단위 작업을 새로 더하면 거기에도 넣는다.
+- **놓친 배치는 기동 1분 뒤 `catchUpMissed` 가 한 번 실행한다**(기록 `RedisKeys.workerLastRun`). 하루·주·월 단위 작업을 새로 더하면 거기에도 넣는다.
   DART 만 시작할 때 기록한다 — 재시작마다 예산을 새로 쓰지 않게. 절전은 타이머가 밀릴 뿐 잃지 않고, 재시작만 잃는다(2026-11-28 로그).
+- **월간 점검(`MonthlyReview`)은 데이터 적재만 본다.** 가설·전략 성과를 넣지 말 것 — 확인 구간을 소모한다. 정상이면 알림을 내지 않는다.

@@ -26,6 +26,12 @@ class WorkerScheduleTest {
     }
 
     @Test
+    fun `monthly review runs at 09 on the first of the month only`() {
+        assertEquals(listOf(LocalTime.of(9, 0)), firings("monthlyReview", LocalDate.of(2026, 12, 1)))
+        assertEquals(emptyList(), firings("monthlyReview", LocalDate.of(2026, 12, 2)))
+    }
+
+    @Test
     fun `dart backfill runs once a day off hours`() {
         assertEquals(listOf(LocalTime.of(5, 0)), firings("backfillDart", LocalDate.of(2026, 11, 24)))
     }

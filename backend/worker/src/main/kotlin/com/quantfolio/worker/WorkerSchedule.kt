@@ -23,6 +23,7 @@ import java.util.concurrent.ConcurrentHashMap
 class WorkerSchedule(
     private val jobs: WorkerJobs,
     private val backup: DbBackup,
+    private val review: MonthlyReview,
     private val redis: StringRedisTemplate,
     private val clock: Clock,
 ) {
@@ -64,6 +65,8 @@ class WorkerSchedule(
         if (missed("ingest_dividends", DIVIDENDS_CRON)) ingestDividends()
         if (missed("check_fill_quality_drift", FILL_QUALITY_CRON)) checkFillQualityDrift()
         if (missed("backup_database", BACKUP_CRON)) backupDatabase()
+        // DART 앞에 두되 점검은 그 시점의 기록을 본다 — 백업·배당을 먼저 따라잡은 뒤라야 거짓 이상이 줄어든다.
+        if (missed("monthly_review", MONTHLY_REVIEW_CRON)) monthlyReview()
         if (missed("backfill_dart", DART_CRON)) backfillDart()
     }
 
@@ -88,6 +91,9 @@ class WorkerSchedule(
     @Scheduled(cron = FILL_QUALITY_CRON, zone = KST)
     fun checkFillQualityDrift() = run("check_fill_quality_drift") { jobs.checkFillQualityDrift() }
 
+    @Scheduled(cron = MONTHLY_REVIEW_CRON, zone = KST)
+    fun monthlyReview() = run("monthly_review") { review.run() }
+
     @Scheduled(cron = BACKUP_CRON, zone = KST)
     fun backupDatabase() = run("backup_database") { backup.backup() }
 
@@ -103,6 +109,7 @@ class WorkerSchedule(
         const val DIVIDENDS_CRON = "0 0 7 * * SUN"
         const val KIS_MASTER_CRON = "0 40 18 * * *"
         const val FILL_QUALITY_CRON = "0 0 9 * * MON"
+        const val MONTHLY_REVIEW_CRON = "0 0 9 1 * *"
         const val BACKUP_CRON = "0 0 3 * * *"
         const val DART_DAILY_BUDGET = 10_000
     }
