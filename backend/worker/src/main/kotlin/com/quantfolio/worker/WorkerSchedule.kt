@@ -66,7 +66,8 @@ class WorkerSchedule(
         if (missed("check_fill_quality_drift", FILL_QUALITY_CRON)) checkFillQualityDrift()
         if (missed("backup_database", BACKUP_CRON)) backupDatabase()
         // DART 앞에 두되 점검은 그 시점의 기록을 본다 — 백업·배당을 먼저 따라잡은 뒤라야 거짓 이상이 줄어든다.
-        if (missed("monthly_review", MONTHLY_REVIEW_CRON)) monthlyReview()
+        // 말일 일봉은 다음 30분 주기에야 들어온다 — 점검이 먼저 돌면 "빠진 날"로 거짓 이상이 난다(2026-12-01). 확정된 날은 API 를 부르지 않는다.
+        if (missed("monthly_review", MONTHLY_REVIEW_CRON)) { ingestOfficialDaily(); monthlyReview() }
         if (missed("backfill_dart", DART_CRON)) backfillDart()
     }
 

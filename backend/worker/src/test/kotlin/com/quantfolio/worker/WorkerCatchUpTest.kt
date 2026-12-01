@@ -6,6 +6,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.mockito.ArgumentMatchers.anyInt
 import org.mockito.BDDMockito.given
+import org.mockito.Mockito.inOrder
 import org.mockito.Mockito.never
 import org.mockito.Mockito.times
 import org.mockito.Mockito.verify
@@ -79,6 +80,34 @@ class WorkerCatchUpTest(@Autowired private val redis: StringRedisTemplate) {
         schedule("2026-12-01T08:59:00").catchUpMissed()
         verify(review, never()).run()
         schedule("2026-12-01T09:01:00").catchUpMissed()
+        verify(review, times(1)).run()
+    }
+
+    /** 말일 일봉이 아직 없을 때 점검이 먼저 돌면 거짓 이상이 난다(2026-12-01 실제로 그랬다) — 점검 앞에서 한 번 적재한다. */
+    @Test
+    fun `a missed monthly review ingests the latest daily bars first`() {
+        othersDone("monthly_review", "2026-12-01T18:16:00")
+        ranAt("monthly_review", "2026-11-01T09:00:10")
+        schedule("2026-12-01T18:16:00").catchUpMissed()
+        inOrder(jobs, review).apply {
+            verify(jobs).ingestOfficialDaily()
+            verify(review).run()
+        }
+    }
+
+    @Test
+    fun `daily bars are not ingested when the monthly review was not missed`() {
+        all.forEach { ranAt(it, "2026-12-01T18:16:00") }
+        schedule("2026-12-01T18:16:00").catchUpMissed()
+        verify(jobs, never()).ingestOfficialDaily()
+    }
+
+    @Test
+    fun `the monthly review still runs when the daily ingest fails`() {
+        othersDone("monthly_review", "2026-12-01T18:16:00")
+        ranAt("monthly_review", "2026-11-01T09:00:10")
+        given(jobs.ingestOfficialDaily()).willThrow(IllegalStateException("네트워크 없음"))
+        schedule("2026-12-01T18:16:00").catchUpMissed()
         verify(review, times(1)).run()
     }
 
