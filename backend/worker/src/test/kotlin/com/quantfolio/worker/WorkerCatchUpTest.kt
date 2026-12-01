@@ -14,8 +14,11 @@ import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
 import org.springframework.data.redis.core.StringRedisTemplate
+import org.springframework.scheduling.annotation.Scheduled
+import org.springframework.scheduling.support.CronExpression
 import org.springframework.test.context.bean.override.mockito.MockitoBean
 import java.time.Clock
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
 import kotlin.test.assertEquals
@@ -165,5 +168,36 @@ class WorkerCatchUpTest(@Autowired private val redis: StringRedisTemplate) {
         given(jobs.snapshotKisStockMaster()).willAnswer { s.snapshotKisStockMaster(); emptyMap<String, Any?>() }
         s.snapshotKisStockMaster()
         verify(jobs, times(1)).snapshotKisStockMaster()
+    }
+
+    /** 하루 1회 이하로 도는 작업을 새로 더하고 catchUpMissed 에 빠뜨리면 여기서 걸린다. 알림 정리는 다음 주기가 메우므로 제외. */
+    @Test
+    fun `every job that fires at most once a day is caught up`() {
+        val days = (1..31).map { LocalDate.of(2026, 12, it) }
+        fun firings(c: CronExpression, d: LocalDate) =
+            generateSequence(c.next(d.atStartOfDay(kst).minusSeconds(1))) { c.next(it) }.takeWhile { it.toLocalDate() == d }.count()
+        val expected = WorkerSchedule::class.java.declaredMethods
+            .filter { it.name != "catchUpMissed" && it.getAnnotationsByType(Scheduled::class.java).isNotEmpty() }
+            .filter { m ->
+                val crons = m.getAnnotationsByType(Scheduled::class.java).map { CronExpression.parse(it.cron) }
+                days.all { d -> crons.sumOf { firings(it, d) } <= 1 }
+            }
+            .map { m -> m.name.replace(Regex("[A-Z]")) { "_" + it.value.lowercase() } }.toSortedSet() - "cleanup_old_alerts"
+        assertEquals(all.toSortedSet(), expected)
+        schedule("2026-11-30T11:00:00").catchUpMissed()
+        assertEquals(emptyList(), expected.filter { lastRun(it) == null })
+    }
+
+    @Test
+    fun `only dart is recorded when every job fails`() {
+        val boom = IllegalStateException("실패")
+        given(jobs.snapshotKisStockMaster()).willThrow(boom)
+        given(jobs.ingestDividends()).willThrow(boom)
+        given(jobs.checkFillQualityDrift()).willThrow(boom)
+        given(backup.backup()).willThrow(boom)
+        given(review.run()).willThrow(boom)
+        given(jobs.dartBackfill(anyInt(), anyInt())).willThrow(boom)
+        schedule("2026-11-30T11:00:00").catchUpMissed()
+        assertEquals(listOf("backfill_dart"), all.filter { lastRun(it) != null })
     }
 }

@@ -35,4 +35,10 @@ class WorkerScheduleTest {
     fun `dart backfill runs once a day off hours`() {
         assertEquals(listOf(LocalTime.of(5, 0)), firings("backfillDart", LocalDate.of(2026, 11, 24)))
     }
+
+    @Test
+    fun `catch up runs exactly once one minute after startup`() {
+        val s = WorkerSchedule::class.java.getMethod("catchUpMissed").getAnnotationsByType(Scheduled::class.java).single()
+        assertEquals(listOf<Any>(60_000L, -1L, -1L, ""), listOf<Any>(s.initialDelay, s.fixedDelay, s.fixedRate, s.cron))
+    }
 }

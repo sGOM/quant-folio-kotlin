@@ -65,6 +65,22 @@ class CodeRulesTest {
         assertTrue(hits.isNotEmpty() && hits.all { it.first.startsWith("engine/") }, "백업 감시는 엔진에서만:\n${report(hits)}")
     }
 
+    /** 월간 점검은 적재 상태만 읽는다 — 가설·전략 성과를 보면 확인 구간을 소모한다(worker.md). 새 의존이 필요하면 적재 상태인지 보고 목록에 넣는다. */
+    @Test
+    fun monthlyReviewReadsIngestStateOnly() {
+        val code = mainCodeLines().filter { (f, _, l) -> f == "worker/src/main/kotlin/com/quantfolio/worker/MonthlyReview.kt" && !l.startsWith("package ") }
+        assertTrue(code.isNotEmpty(), "MonthlyReview.kt 를 못 찾음(이름 변경?)")
+        val strays = code.filter { (_, _, l) -> REVIEW_DEP.findAll(l).any { it.value !in REVIEW_ALLOWED } }
+        assertTrue(strays.isEmpty(), "월간 점검에 새 의존:\n${report(strays)}")
+    }
+
+    /** DB 비밀번호는 환경변수로만 — 명령 인자로 넘기면 프로세스 목록에 보인다(worker.md). */
+    @Test
+    fun dbPasswordOnlyViaEnvironment() {
+        val hits = mainCodeLines().filter { (f, _, l) -> f.endsWith("/worker/DbBackup.kt") && "conn.password" in l }.map { it.third.trim() }
+        assertEquals(listOf("pb.environment()[\"PGPASSWORD\"] = conn.password"), hits)
+    }
+
     @Test
     fun scheduledHasZone() {
         // 정규화 이름(@org...annotation.Scheduled)도 잡는다. 인자를 여러 줄로 쓰면 오탐으로 실패한다 — 한 줄로 쓴다.
@@ -253,6 +269,11 @@ class CodeRulesTest {
             "ScreenerRecommend.kt" to (2 to "종목명 catalog.nameMap() 2건 - KIS 마스터 REST 조회, 로컬 DB 미접근"),
             "WorkerJobs.kt" to (2 to "withOutageAlert 는 알림 후 throw e 로 전부 재던짐 + 체결 정합 리포트(orders/fills DB 만)"),
         )
+        private val REVIEW_DEP = Regex("""com\.quantfolio\.[\w.*]+|org\.springframework\.jdbc|\b(WorkerJobs|EntityManager)\b""")
+        private val REVIEW_ALLOWED = setOf(
+            "alert.AlertPublisher", "common.MarketClock", "common.RedisKeys", "domain.alert.AlertSeverity",
+            "domain.market.SectorMapSnapshotRepository", "market.official.DividendIngest", "market.official.LocalTradingDays", "market.store.FetchLedger",
+        ).map { "com.quantfolio.$it" }.toSet()
         private val FORBIDDEN_HOST = Regex("""data\.krx\.co\.kr|naver\.com""")
         private const val BLOCKED_COLUMN = "kis_balance_reconcile_blocked"
         private val BLOCKED_RELEASE = Regex("""kis_balance_reconcile_blocked\s*:?=\s*false""", RegexOption.IGNORE_CASE)
