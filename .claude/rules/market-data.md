@@ -8,15 +8,7 @@ paths:
 ## 실패는 값이 아니라 예외다
 
 외부 소스(KRX·DART·data.go.kr·KOFIA·KIS) 실패는 반드시 `DataSourceError` 하위로 던진다. 빈 리스트로 삼키면
-백테스트가 빈 패널 위에서 '성공'하며 무의미한 수치를 낸다(원본 §44-1 실제 사고).
-
-| 원인 | 의미 |
-|---|---|
-| `SourceAuthError` | 인증·차단 |
-| `SourceQuotaError` | 한도 초과(`retryAfterSeconds` 로 리셋 시각) |
-| `SourceUnavailableError` | 네트워크·5xx·점검 |
-| `SourceSchemaError` | 응답 형식이 파서와 다름 — 코드 수정 필요 |
-| `SourceRequestError` | 우리가 잘못 보냄 — 버그 |
+백테스트가 빈 패널 위에서 '성공'하며 무의미한 수치를 낸다(원본 §44-1 실제 사고). 원인별 하위 타입은 `DataSourceError.kt`.
 
 - 종목·시장별 루프는 실패를 모으고 `Cooldowns.stopAggregate()` 로 단락, 전량 실패면 `DataSourceErrors.representative()` 를 던진다.
   일부만 실패하면 성공분을 쓰되 **확정으로 굳히지 않는다**(다음 호출에서 보완).
@@ -38,7 +30,6 @@ paths:
 
 - 리포지토리는 테이블별 타입 행(`StockDaily` 등, 숫자 `Double?`)을 주고받는다. upsert 는 모든 컬럼
   `COALESCE(EXCLUDED, 기존)` — 들어온 null 은 기존값 보존(여러 소스가 한 행을 나눠 채운다).
-- 저장 시 같은 종목 중복은 마지막 값, NaN/±Inf → null.
 - 시장 혼재 테이블(`stock_daily_snapshots`)의 단일시장 조회는 반드시 `markets` 필터.
 
 ## 공식 경로 (`market/official/`·`market/krxopen/`) — 전략 경로의 단일 출처
@@ -58,11 +49,11 @@ paths:
 
 ## 그 밖의 소스
 
-| 패키지 | 원본 | 핵심 규칙 |
-|---|---|---|
-| `kofia/` | `kofia.py` | 라벨 없는 컬럼은 확정된 것만 이름, 나머지 raw. 반대매매 비중 단독 게이트 금지 |
-| `kis/` | `kis_master.py` | cp949 고정폭. 관리·정리매매 차단은 스냅샷 10일 이내만 |
-| `dart/` | `opendart.py` | 키 없음·013 만 null, 나머지는 예외. `crtfc_key` 마스킹. account_id 우선·이름 폴백 |
+| 패키지 | 핵심 규칙 |
+|---|---|
+| `kofia/` | 라벨 없는 컬럼은 확정된 것만 이름, 나머지 raw. 반대매매 비중 단독 게이트 금지 |
+| `kis/` | cp949 고정폭. 관리·정리매매 차단은 스냅샷 10일 이내만 |
+| `dart/` | 키 없음·013 만 null, 나머지는 예외. `crtfc_key` 마스킹. account_id 우선·이름 폴백 |
 
 ## 함정
 
