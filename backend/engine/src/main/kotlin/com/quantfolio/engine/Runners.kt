@@ -233,7 +233,7 @@ abstract class BaseRunner(val strategyId: Int, protected val ctx: RunnerContext)
      * 주문: 실전 게이트(prod 만) → 정지/CB 게이트 → 실행기(멱등 키 = 전략·종목·방향·신호봉).
      * [heldQty] 는 수량·방향을 정할 때 읽은 이 전략·종목의 보유수량 — 예약 시점 장부와 다르면 실행기가 보류한다.
      */
-    protected fun place(symbol: String, side: String, qty: Int, price: BigDecimal, barTs: String, reason: String?, heldQty: BigDecimal) {
+    protected fun place(symbol: String, side: String, qty: Int, price: BigDecimal, barTs: String, reason: String, heldQty: BigDecimal) {
         if (tickAborted(symbol, side, qty)) return
         if (!paperTrading) {
             val gate = ctx.liveGate.evaluate(userId!!, strategyId, BigDecimal(qty) * price, paper = false)

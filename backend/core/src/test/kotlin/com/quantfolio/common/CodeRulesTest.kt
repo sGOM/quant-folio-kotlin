@@ -28,6 +28,13 @@ class CodeRulesTest {
                 }
             }
 
+    private fun mainFiles(): List<Pair<String, String>> =
+        Files.walk(backend).use { s -> s.filter { it.extension == "kt" && "/src/main/" in it.invariantSeparatorsPathString }.sorted().toList() }
+            .map { backend.relativize(it).invariantSeparatorsPathString to it.readText() }
+
+    private fun migrationFiles(): List<Path> =
+        Files.walk(backend.resolve("core/src/main/resources/db/migration")).use { s -> s.filter { it.extension == "sql" }.sorted().toList() }
+
     private fun report(hits: List<Triple<String, Int, String>>) = hits.joinToString("\n") { (f, n, l) -> "$f:$n  ${l.trim()}" }
 
     @Test
@@ -65,11 +72,85 @@ class CodeRulesTest {
         assertTrue(hits.isNotEmpty() && hits.all { it.first.startsWith("engine/") }, "백업 감시는 엔진에서만:\n${report(hits)}")
     }
 
+    /** 월간 점검은 적재 상태만 읽는다 — 가설·전략 성과를 보면 확인 구간을 소모한다(worker.md). 새 의존이 필요하면 적재 상태인지 보고 목록에 넣는다. */
+    @Test
+    fun monthlyReviewReadsIngestStateOnly() {
+        val code = mainCodeLines().filter { (f, _, l) -> f == "worker/src/main/kotlin/com/quantfolio/worker/MonthlyReview.kt" && !l.startsWith("package ") }
+        assertTrue(code.isNotEmpty(), "MonthlyReview.kt 를 못 찾음(이름 변경?)")
+        val strays = code.filter { (_, _, l) -> REVIEW_DEP.findAll(l).any { it.value !in REVIEW_ALLOWED } }
+        assertTrue(strays.isEmpty(), "월간 점검에 새 의존:\n${report(strays)}")
+    }
+
+    /** DB 비밀번호는 환경변수로만 — 명령 인자로 넘기면 프로세스 목록에 보인다(worker.md). */
+    @Test
+    fun dbPasswordOnlyViaEnvironment() {
+        val backup = mainCodeLines().filter { (f, _, _) -> f.endsWith("/worker/DbBackup.kt") }
+        val args = backup.filter { (_, _, l) -> "ProcessBuilder(" in l }
+        assertTrue(args.isNotEmpty() && args.none { (_, _, l) -> Regex("(?i)password").containsMatchIn(l) }, "명령 인자에 비밀번호:\n${report(args)}")
+        assertEquals(1, backup.count { (_, _, l) -> "\"PGPASSWORD\"" in l }, "PGPASSWORD 환경변수로 넘기는 줄이 하나여야 한다")
+    }
+
+    /** V1 은 원본 스키마 덤프다 — 운영 DB 는 baselineOnMigrate 로 건너뛰므로 고쳐도 운영에는 안 들어가고 CI 스키마만 갈라진다(data-model.md). 변경은 새 V{n}. */
+    @Test
+    fun v1BaselineFrozen() {
+        val t = backend.resolve("core/src/main/resources/db/migration/V1__baseline.sql").readText().replace("\r\n", "\n")
+        val sha = java.security.MessageDigest.getInstance("SHA-256").digest(t.toByteArray()).joinToString("") { "%02x".format(it) }
+        assertEquals("1b14254cf012d56a5c6db3c7e30d33b83ba47e53352082210635331b044891e1", sha, "V1 수정 금지 — 변경은 새 마이그레이션 파일로")
+    }
+
+    /** 시장데이터 저장소는 통째로 지우고 재적재할 수 있어야 한다 — 운영 테이블과 FK 로 묶이면 안 된다(data-model.md). */
+    @Test
+    fun marketStoreHasNoForeignKeys() {
+        val statements = migrationFiles().flatMap { f -> f.readText().split(';').filter { "FOREIGN KEY" in it || "REFERENCES" in it } }
+        assertTrue(statements.isNotEmpty(), "FK 문장을 못 찾음(형식 변경?)")
+        val hits = statements.filter { s -> MARKET_STORE.any { Regex("""\b$it\b""").containsMatchIn(s) } }
+        assertTrue(hits.isEmpty(), "저장소 테이블에 FK:\n${hits.joinToString("\n") { it.trim() }}")
+    }
+
+    /** `orders.closed_at` 은 자동·수동 종결이 같은 조건부 update 한 문장으로만 쓴다(data-model.md) — 엔티티 updatable=false 는 JdbcTemplate 쓰기를 못 막는다. */
+    @Test
+    fun closedAtWrittenOnlyByReconciler() {
+        val hits = mainCodeLines().filter { (_, _, l) -> Regex("""closed_at\s*=[^=]""").containsMatchIn(l) }
+        assertEquals(listOf("engine/src/main/kotlin/com/quantfolio/engine/Reconciler.kt"), hits.map { it.first }, report(hits))
+    }
+
+    /** 전역 알림은 `user_id = null`, `strategy_id = 0`(worker.md). 여러 줄 호출도 잡도록 파일 전체를 본다. */
+    @Test
+    fun globalAlertsUseStrategyZero() {
+        val bad = Regex("""\bpublish\(\s*null\s*,(?!\s*0\s*,)""")
+        val files = mainFiles().filter { bad.containsMatchIn(it.second) }.map { it.first }
+        assertTrue(mainFiles().any { Regex("""\bpublish\(\s*null\s*,\s*0\s*,""").containsMatchIn(it.second) }, "전역 알림 호출을 못 찾음(형식 변경?)")
+        assertTrue(files.isEmpty(), "전역 알림의 strategy_id 는 0:\n$files")
+    }
+
+    /** 시장 혼재 테이블의 단일시장 조회는 markets 필터 필수(market-data.md). 전 시장이 의도인 곳만 허용 목록. */
+    @Test
+    fun stockDailyReadsNameMarkets() {
+        val hits = mainCodeLines().filter { (_, _, l) -> Regex("""\bdaily\.read\(\s*[\w.()]+\s*\)""").containsMatchIn(l) }
+        assertEquals(listOf("core/src/main/kotlin/com/quantfolio/market/ohlcv/LocalOhlcvCoverage.kt"), hits.map { it.first }, report(hits))
+    }
+
+    /** 0행 확정 금지(market-data.md) — 원장에 쓰는 곳이 늘면 0행 처리를 다시 보라고 멈춘다. 확인했으면 수를 고친다. */
+    @Test
+    fun ledgerWritersAreKnown() {
+        val got = mainCodeLines().filter { (_, _, l) -> "ledger.put(" in l }.groupingBy { it.first.substringAfterLast('/') }.eachCount()
+        assertEquals(mapOf("DartFinancials.kt" to 2, "DividendIngest.kt" to 1, "OfficialIngest.kt" to 2), got.toSortedMap())
+    }
+
+    /** FK 는 연관관계 대신 Int id(지연 로딩 함정), createdAt 은 생성자 기본값(@CreationTimestamp 는 명시한 값을 덮는다) — data-model.md. */
+    @Test
+    fun domainHasNoJpaAssociations() {
+        val hits = mainCodeLines().filter { (f, _, l) ->
+            "/com/quantfolio/domain/" in f && Regex("""@(ManyToOne|OneToMany|OneToOne|ManyToMany|CreationTimestamp)\b""").containsMatchIn(l)
+        }
+        assertTrue(hits.isEmpty(), report(hits))
+    }
+
     @Test
     fun scheduledHasZone() {
         // 정규화 이름(@org...annotation.Scheduled)도 잡는다. 인자를 여러 줄로 쓰면 오탐으로 실패한다 — 한 줄로 쓴다.
-        val hits = mainCodeLines().filter { (_, _, l) -> Regex("""@[\w.]*Scheduled\(""").containsMatchIn(l) && "zone =" !in l }
-        assertTrue(hits.isEmpty(), "@Scheduled 는 zone 필수(컨테이너 TZ 는 UTC):\n${report(hits)}")
+        val hits = mainCodeLines().filter { (_, _, l) -> Regex("""@[\w.]*Scheduled\(""").containsMatchIn(l) && !Regex("""zone = (KST|"Asia/Seoul")""").containsMatchIn(l) }
+        assertTrue(hits.isEmpty(), "@Scheduled 는 zone = KST 필수(컨테이너 TZ 는 UTC):\n${report(hits)}")
     }
 
     /** `kis_balance_reconcile_blocked` 는 세우기만 하고 해제하지 않는다(trading-safety.md). 운영 코드는 읽는 곳(Reconciler)뿐이어야 한다. */
@@ -252,6 +333,14 @@ class CodeRulesTest {
             "MetricsServices.kt" to (1 to "종목명 catalog.nameMap() - KIS 마스터 REST 조회, 로컬 DB 미접근"),
             "ScreenerRecommend.kt" to (2 to "종목명 catalog.nameMap() 2건 - KIS 마스터 REST 조회, 로컬 DB 미접근"),
             "WorkerJobs.kt" to (2 to "withOutageAlert 는 알림 후 throw e 로 전부 재던짐 + 체결 정합 리포트(orders/fills DB 만)"),
+        )
+        private val REVIEW_DEP = Regex("""com\.quantfolio\.[\w.*]+|org\.springframework\.jdbc|\b(WorkerJobs|EntityManager)\b""")
+        private val REVIEW_ALLOWED = setOf(
+            "alert.AlertPublisher", "common.MarketClock", "common.RedisKeys", "domain.alert.AlertSeverity",
+            "domain.market.SectorMapSnapshotRepository", "market.official.DividendIngest", "market.official.LocalTradingDays", "market.store.FetchLedger",
+        ).map { "com.quantfolio.$it" }.toSet()
+        private val MARKET_STORE = listOf(
+            "price_ticks", "stock_daily_snapshots", "index_ohlcv", "dart_financials", "external_fetches", "dividends", "dart_corp_codes",
         )
         private val FORBIDDEN_HOST = Regex("""data\.krx\.co\.kr|naver\.com""")
         private const val BLOCKED_COLUMN = "kis_balance_reconcile_blocked"

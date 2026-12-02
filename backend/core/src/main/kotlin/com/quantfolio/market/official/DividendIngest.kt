@@ -2,6 +2,7 @@ package com.quantfolio.market.official
 
 import com.quantfolio.market.datagokr.CashDividend
 import com.quantfolio.market.datagokr.DataGoKrDividendApi
+import com.quantfolio.market.source.SourceSchemaError
 import com.quantfolio.market.store.DividendEvent
 import com.quantfolio.market.store.DividendStore
 import com.quantfolio.market.store.FetchLedger
@@ -50,6 +51,8 @@ class DividendIngest(
             byKey.remove(key) // 마지막 값이 이기도록 순서도 뒤로
             byKey[key] = d
         }
+        // 0행 확정 금지(market-data.md) — 굳으면 DividendFeed 가 적재됨으로 보고 Valuation 이 전 종목 배당을 0 으로 낸다
+        if (byKey.isEmpty()) throw SourceSchemaError(SOURCE, "배당 0건(받은 항목 $fetched, 건너뜀 $skipped) — 응답 변경 의심, 확정하지 않는다")
         store.write(byKey.values.map { DividendEvent(it.symbol, it.recordDate, it.dps, null, SOURCE) })
         ledger.put(SOURCE, LEDGER_KEY, byKey.size, true)
         val report = DividendIngestReport(pageNo, fetched, skipped, byKey.size, conflicts)

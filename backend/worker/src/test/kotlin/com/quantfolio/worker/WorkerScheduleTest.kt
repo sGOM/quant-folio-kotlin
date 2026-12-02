@@ -8,6 +8,7 @@ import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 class WorkerScheduleTest {
     private val kst = ZoneId.of("Asia/Seoul")
@@ -26,7 +27,20 @@ class WorkerScheduleTest {
     }
 
     @Test
+    fun `monthly review runs at 09 on the first of the month only`() {
+        assertEquals(listOf(LocalTime.of(9, 0)), firings("monthlyReview", LocalDate.of(2026, 12, 1)))
+        assertEquals(emptyList(), firings("monthlyReview", LocalDate.of(2026, 12, 2)))
+    }
+
+    @Test
     fun `dart backfill runs once a day off hours`() {
         assertEquals(listOf(LocalTime.of(5, 0)), firings("backfillDart", LocalDate.of(2026, 11, 24)))
+    }
+
+    @Test
+    fun `catch up runs exactly once after startup`() {
+        val s = WorkerSchedule::class.java.getMethod("catchUpMissed").getAnnotationsByType(Scheduled::class.java).single()
+        assertTrue(s.initialDelay > 0)
+        assertEquals(listOf<Any>(-1L, -1L, ""), listOf<Any>(s.fixedDelay, s.fixedRate, s.cron))
     }
 }

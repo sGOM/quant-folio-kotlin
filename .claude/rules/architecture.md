@@ -45,5 +45,5 @@ paths:
 ## 함정
 
 - `@Scheduled` 는 반드시 `zone = "Asia/Seoul"`. 스케줄 시각과 별개로 본문의 날짜도 `MarketClock` 으로.
-- 테스트는 Testcontainers(`timescale/timescaledb:latest-pg16`, `redis:7-alpine`) — Docker 가 떠 있어야 한다.
+- 테스트는 Testcontainers(이미지 태그는 compose 와 같다 — `deploy.md`) — Docker 가 떠 있어야 한다.
   컨테이너는 `Containers` 싱글턴으로 공유, Spring 테스트는 `@Import(ContainersConfig::class)`.

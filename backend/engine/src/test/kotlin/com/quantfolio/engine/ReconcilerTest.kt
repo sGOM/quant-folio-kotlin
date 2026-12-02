@@ -229,8 +229,8 @@ class ReconcilerTest(
 
         val first = configured("50012345-01")
         val second = configured("87654321-01")
-        val old = executor.execute(first, uid, sid, "005930", "buy", 2, BigDecimal("1000"), "old-${UUID.randomUUID()}", BigDecimal.ZERO)!!
-        val current = executor.execute(second, uid, sid, "005930", "buy", 2, BigDecimal("1000"), "new-${UUID.randomUUID()}", BigDecimal.ZERO)!!
+        val old = executor.execute(first, uid, sid, "005930", "buy", 2, BigDecimal("1000"), "old-${UUID.randomUUID()}", BigDecimal.ZERO, "테스트 사유")!!
+        val current = executor.execute(second, uid, sid, "005930", "buy", 2, BigDecimal("1000"), "new-${UUID.randomUUID()}", BigDecimal.ZERO, "테스트 사유")!!
         assertEquals(first.orderAccountKey, orders.findById(old.id!!).orElseThrow().brokerAccountKey)
         assertEquals(second.orderAccountKey, orders.findById(current.id!!).orElseThrow().brokerAccountKey)
         assertNotEquals(old.brokerAccountKey, current.brokerAccountKey)
