@@ -109,4 +109,20 @@ class AlertPublisherTest(
         p.publishEvent(mapOf("type" to "order", "user_id" to uid))
         assertEquals(1, alerts.findAll().count { it.code == code }) // 알림함(DB)엔 남는다
     }
+
+    /** 알림함 적재 실패도 삼킨다 — 전파하면 알림을 부른 작업이 끊긴다(worker.md). WS 는 그래도 나간다. */
+    @Test
+    fun dbFailureDoesNotPropagateToCaller() {
+        val brokenDb = NamedParameterJdbcTemplate(org.springframework.jdbc.datasource.DriverManagerDataSource("jdbc:postgresql://127.0.0.1:1/none"))
+        val uid = users.save(User(email = "${UUID.randomUUID()}@t.dev", passwordHash = "x")).id!!
+        val (c, q) = listen(RedisKeys.engineEvents(uid))
+        try {
+            val code = "db-down-" + UUID.randomUUID()
+            AlertPublisher(brokenDb, redis, clock, txManager).publish(uid, 7, AlertSeverity.critical, "DB 장애 중 알림", code, dedupWindowHours = 1.0)
+            assertTrue(q.poll(5, TimeUnit.SECONDS)?.contains(code) == true)
+            assertEquals(0, alerts.findAll().count { it.code == code })
+        } finally {
+            c.stop()
+        }
+    }
 }

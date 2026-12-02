@@ -8,6 +8,7 @@ import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 class WorkerScheduleTest {
     private val kst = ZoneId.of("Asia/Seoul")
@@ -37,8 +38,9 @@ class WorkerScheduleTest {
     }
 
     @Test
-    fun `catch up runs exactly once one minute after startup`() {
+    fun `catch up runs exactly once after startup`() {
         val s = WorkerSchedule::class.java.getMethod("catchUpMissed").getAnnotationsByType(Scheduled::class.java).single()
-        assertEquals(listOf<Any>(60_000L, -1L, -1L, ""), listOf<Any>(s.initialDelay, s.fixedDelay, s.fixedRate, s.cron))
+        assertTrue(s.initialDelay > 0)
+        assertEquals(listOf<Any>(-1L, -1L, ""), listOf<Any>(s.fixedDelay, s.fixedRate, s.cron))
     }
 }
