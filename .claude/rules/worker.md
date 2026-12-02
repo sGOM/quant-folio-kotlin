@@ -7,15 +7,15 @@ paths:
 
 # 워커(배치)·알림
 
-원본 Celery beat 9개(시장데이터 적재는 공식 경로 잡으로 교체 — `docs/migration-notes.md`) → `WorkerSchedule`(`@Scheduled`, zone `Asia/Seoul`) + 작업 본체 `WorkerJobs`·`DbBackup`.
-본체는 결과 맵을 돌려주고 스케줄 층은 로그만 — 테스트는 본체를 직접 부른다(`quantfolio.scheduling.enabled=false`).
+원본 Celery beat 9개(시장데이터 적재는 공식 경로 잡으로 교체 — `docs/migration-notes.md`) → `WorkerSchedule`.
+스케줄 층은 중복 실행을 막고 실행 시각(`workerLastRun`, 놓친 작업 판정 근거)을 남긴다 — 본체가 `"ok" to false` 를 돌려주면 남기지 않아 다음 기동 때 다시 돈다. 테스트는 본체를 직접 부른다(`quantfolio.scheduling.enabled=false`).
 
 ## 실패는 알림으로 넘긴다
 
-- 사람이 알아야 하는 실패는 `AlertPublisher.publish` — DB(알림함) + 사용자 채널(WS). 외부 푸시 채널은 없다(`docs/migration-notes.md` 의도적 차이).
+- 사람이 알아야 하는 실패는 `AlertPublisher.publish` — DB(알림함) + 사용자 채널(WS). 전역 알림(`user_id = null`)은 WS 로 나가지 않고 알림함에만 쌓인다(워커 알림은 전부 전역). 외부 푸시 채널은 없다(`docs/migration-notes.md` 의도적 차이).
   DB 적재 실패도 Redis 발행 실패도 삼킨다(로그) — 전파하면 주문 접수 직후의 작업이 끊긴다(원본과 다름, `docs/migration-notes.md` 결함 #18). 되돌리지 말 것.
 - DB 적재는 **자체 트랜잭션(REQUIRES_NEW)** — 호출자(체결 기록 등) 롤백에 알림이 휩쓸리지도, 알림 실패가 체결을 롤백시키지도 않는다.
-- 상태형 경보(매 주기 재발하는 것)는 **dedup 창**을 준다. 값은 작업 주기에 맞춰 정해져 있다(코드) — 바꾸면 알림 피로/누락이 생긴다.
+- 상태형 경보(매 주기 재발하는 것)는 **dedup 창**을 준다. 값은 원본 값 그대로다(코드 주석) — 바꾸면 알림 피로/누락이 생긴다.
 - 전역 알림은 `user_id = null`, `strategy_id = 0`. `alerts.user_id` 는 users FK 라 임의 id 로는 적재가 실패한다.
 - 이벤트 페이로드는 원본 `json.dumps` 문자열 그대로(`pyJsonDumps`, ensure_ascii) — 엔진·프론트가 같은 채널을 공유.
 
