@@ -26,6 +26,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.mockito.ArgumentMatchers.any
 import org.mockito.ArgumentMatchers.anyInt
+import org.mockito.ArgumentMatchers.anyBoolean
 import org.mockito.ArgumentMatchers.anyList
 import org.mockito.ArgumentMatchers.eq
 import org.mockito.BDDMockito.given
@@ -67,6 +68,51 @@ class WorkerJobsTest(
     @MockitoBean lateinit var fills: FillQualityReport
     @MockitoBean lateinit var news: NewsIngestor
     @MockitoSpyBean lateinit var alertPublisher: AlertPublisher
+    @MockitoBean lateinit var buybackCollector: com.quantfolio.event.buyback.BuybackCollector
+    @MockitoBean lateinit var buybackJudge: com.quantfolio.event.buyback.BuybackJudge
+
+    @Test
+    fun collectBuybackFailureAlertsCriticalAndNotOk() {
+        given(buybackCollector.collect(anyK(LocalDate::class.java), anyK(LocalDate::class.java), anyBoolean()))
+            .willThrow(com.quantfolio.market.source.SourceQuotaError("opendart", "한도"))
+        val r = jobs.collectBuyback()
+        assertEquals(false, r["ok"])
+        val a = latest("buyback_collect_failure")!!
+        assertEquals(AlertSeverity.critical, a.severity)
+    }
+
+    @Test
+    fun collectBuybackRunsJudgeAfterCollect() {
+        given(buybackCollector.collect(anyK(LocalDate::class.java), anyK(LocalDate::class.java), anyBoolean()))
+            .willReturn(com.quantfolio.event.buyback.CollectResult(1, 5, 2))
+        given(buybackJudge.judgePending()).willReturn(com.quantfolio.event.buyback.JudgeResult(2, 0, 0, 0))
+        val r = jobs.collectBuyback()
+        assertEquals(true, r["ok"])
+        assertEquals(null, latest("buyback_judge_pending"))
+        org.mockito.Mockito.verify(buybackJudge).judgePending()
+    }
+
+    @Test
+    fun collectBuybackWarnsWhenJudgeStillPendingButStaysOk() {
+        given(buybackCollector.collect(anyK(LocalDate::class.java), anyK(LocalDate::class.java), anyBoolean()))
+            .willReturn(com.quantfolio.event.buyback.CollectResult(1, 5, 2))
+        given(buybackJudge.judgePending()).willReturn(com.quantfolio.event.buyback.JudgeResult(0, 0, 0, 3))
+        assertEquals(true, jobs.collectBuyback()["ok"])
+        assertEquals(AlertSeverity.warning, latest("buyback_judge_pending")!!.severity)
+    }
+
+    @Test
+    fun collectBuybackIsBusyWhileLocked() {
+        redis.opsForValue().set(RedisKeys.BUYBACK_COLLECT_LOCK, "x")
+        try {
+            val r = jobs.collectBuyback()
+            assertEquals(false, r["ok"])
+            assertEquals(true, r["busy"])
+            assertEquals(null, latest("buyback_collect_failure"))
+        } finally {
+            redis.delete(RedisKeys.BUYBACK_COLLECT_LOCK)
+        }
+    }
 
     private fun <T> anyK(c: Class<T>): T = any(c) ?: when (c) { LocalDate::class.java -> LocalDate.MIN as T; else -> throw IllegalStateException() }
 

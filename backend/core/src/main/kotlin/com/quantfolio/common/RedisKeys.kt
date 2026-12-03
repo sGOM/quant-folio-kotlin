@@ -76,6 +76,10 @@ object RedisKeys {
     const val DART_BACKFILL_LOCK = "lock:dart_backfill"
     const val DART_BACKFILL_LOCK_TTL_SECONDS = 6 * 3600L
 
+    /** 자사주 공시 수집(일일·과거 적재) 단독 실행. 원본에 없는 새 키. TTL 은 과거 적재 상한 추정(측정값 아님). */
+    const val BUYBACK_COLLECT_LOCK = "lock:buyback_collect"
+    const val BUYBACK_COLLECT_LOCK_TTL_SECONDS = 3 * 3600L
+
     /** 워커 배치별 마지막 실행 시각(ISO instant) — 기동 시 놓친 배치 판정용. 원본에 없는 새 키. */
     fun workerLastRun(job: String): String = "worker:last_run:$job"
 

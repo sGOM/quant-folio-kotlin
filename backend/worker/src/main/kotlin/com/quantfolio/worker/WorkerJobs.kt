@@ -7,6 +7,8 @@ import com.quantfolio.common.MarketClock
 import com.quantfolio.common.RedisKeys
 import com.quantfolio.common.withLockOrElse
 import com.quantfolio.domain.alert.AlertSeverity
+import com.quantfolio.event.buyback.BuybackCollector
+import com.quantfolio.event.buyback.BuybackJudge
 import com.quantfolio.market.kis.KisStockMaster
 import com.quantfolio.market.official.DividendIngest
 import com.quantfolio.market.official.OfficialIngest
@@ -38,6 +40,8 @@ class WorkerJobs(
     private val kisMaster: KisStockMaster,
     private val fills: FillQualityReport,
     private val news: NewsIngestor,
+    private val buybackCollector: BuybackCollector,
+    private val buybackJudge: BuybackJudge,
     private val alerts: AlertPublisher,
     private val jdbc: NamedParameterJdbcTemplate,
     private val redis: StringRedisTemplate,
@@ -89,6 +93,58 @@ class WorkerJobs(
                 )
             }
             linkedMapOf<String, Any?>("done" to r.daysDone, "calls" to r.calls, "stoppedByBudget" to r.stoppedByBudget, "failed" to r.failed)
+        }
+
+    /**
+     * 자사주 공시 일일 수집(평일 19:00 KST): 오늘−7일~오늘을 수집한 뒤 판정한다. 수집·판정 예외는 critical 알림 + `ok=false`
+     * (스케줄 층이 실행 기록을 안 남겨 다음 기동 때 다시 돈다). 판정 보류가 남으면 warning — 수집은 성공이라 `ok=true`
+     * (보류 사건은 엔진이 스스로 막는다). 과거 적재와 같은 락을 쓴다.
+     */
+    fun collectBuyback(): Map<String, Any?> =
+        redis.withLockOrElse(RedisKeys.BUYBACK_COLLECT_LOCK, Duration.ofSeconds(RedisKeys.BUYBACK_COLLECT_LOCK_TTL_SECONDS), busy = {
+            log.info("자사주 수집 건너뜀 - 다른 실행이 진행 중")
+            linkedMapOf<String, Any?>("ok" to false, "busy" to true)
+        }) {
+            try {
+                val today = kstToday()
+                val c = buybackCollector.collect(today.minusDays(BUYBACK_WINDOW_DAYS), today, backfill = false)
+                val j = buybackJudge.judgePending()
+                log.info("자사주 수집 {} 판정 {}", c, j)
+                if (j.stillPending > 0) {
+                    alerts.publish(
+                        null, 0, AlertSeverity.warning,
+                        "자사주 공시 판정 보류 ${j.stillPending}건 - 원문 조회 실패 등으로 확정하지 못했습니다. 보류 사건은 엔진이 막습니다.",
+                        "buyback_judge_pending", dedupWindowHours = 20.0,
+                    )
+                }
+                linkedMapOf<String, Any?>(
+                    "ok" to true, "calls" to c.calls, "seen" to c.seen, "inserted" to c.inserted,
+                    "adopted" to j.adopted, "duplicate" to j.duplicate, "ineligible" to j.ineligible, "stillPending" to j.stillPending,
+                )
+            } catch (e: Exception) {
+                log.error("자사주 수집 실패", e)
+                alerts.publish(
+                    null, 0, AlertSeverity.critical,
+                    "자사주 공시 수집 실패: ${e.javaClass.simpleName}: ${e.message}",
+                    "buyback_collect_failure", dedupWindowHours = 20.0,
+                )
+                linkedMapOf<String, Any?>("ok" to false, "error" to "${e.javaClass.simpleName}: ${e.message}")
+            }
+        }
+
+    /** 자사주 공시 과거 적재(`quantfolio.buyback-backfill.from` 으로 [BuybackBackfillRunner] 가 부른다): from~어제, 이어서 판정. 예외는 전파. */
+    fun backfillBuyback(from: LocalDate): Map<String, Any?> =
+        redis.withLockOrElse(RedisKeys.BUYBACK_COLLECT_LOCK, Duration.ofSeconds(RedisKeys.BUYBACK_COLLECT_LOCK_TTL_SECONDS), busy = {
+            log.info("자사주 과거 적재 건너뜀 - 다른 실행이 진행 중")
+            linkedMapOf<String, Any?>("ok" to false, "busy" to true)
+        }) {
+            val c = buybackCollector.collect(from, kstToday().minusDays(1), backfill = true)
+            val j = buybackJudge.judgePending()
+            log.info("자사주 과거 적재 [{}~] {} 판정 {}", from, c, j)
+            linkedMapOf<String, Any?>(
+                "ok" to true, "calls" to c.calls, "seen" to c.seen, "inserted" to c.inserted,
+                "adopted" to j.adopted, "duplicate" to j.duplicate, "ineligible" to j.ineligible, "stillPending" to j.stillPending,
+            )
         }
 
     /** 수동 백필(`quantfolio.backfill.*` 설정으로 [BackfillRunner] 가 부른다). */
@@ -209,5 +265,6 @@ class WorkerJobs(
     private companion object {
         const val FAILURE_ALERT_RATIO = 0.10
         const val FILL_QUALITY_WINDOW_DAYS = 90L
+        const val BUYBACK_WINDOW_DAYS = 7L
     }
 }

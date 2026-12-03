@@ -68,8 +68,13 @@ class WorkerSchedule(
         // DART 앞에 두되 점검은 그 시점의 기록을 본다 — 백업·배당을 먼저 따라잡은 뒤라야 거짓 이상이 줄어든다.
         // 말일 일봉은 다음 30분 주기에야 들어온다 — 점검이 먼저 돌면 "빠진 날"로 거짓 이상이 난다(2026-12-01). 확정된 날은 API 를 부르지 않는다.
         if (missed("monthly_review", MONTHLY_REVIEW_CRON)) { ingestOfficialDaily(); monthlyReview() }
+        if (missed("collect_buyback", BUYBACK_CRON)) collectBuyback()
         if (missed("backfill_dart", DART_CRON)) backfillDart()
     }
+
+    // 평일 19:00 KST - 당일 공시가 대부분 올라온 뒤(공식 일일 적재 마지막 회차 20:00 과 별개). 7일 창을 매번 다시 받아 늦은 공시를 메운다.
+    @Scheduled(cron = BUYBACK_CRON, zone = KST)
+    fun collectBuyback() = run("collect_buyback") { jobs.collectBuyback() }
 
     // KRX Open API 공개 시각은 미실측(Task 1 에서 확정) - 그래서 한 번이 아니라 평일 07:00~20:00 30분마다 부른다. 목표일(직전 평일)이 끝나면
     // daily() 는 원장만 읽고 API 를 부르지 않는다(5개 서비스 확정 날은 건너뜀). 최근 휴장 0행 같은 미확정 날은 7일 확정 전까지 매번 다시 받는다.
@@ -107,6 +112,7 @@ class WorkerSchedule(
     private companion object {
         const val KST = "Asia/Seoul"
         const val DART_CRON = "0 0 5 * * *"
+        const val BUYBACK_CRON = "0 0 19 * * MON-FRI"
         const val DIVIDENDS_CRON = "0 0 7 * * SUN"
         const val KIS_MASTER_CRON = "0 40 18 * * *"
         const val FILL_QUALITY_CRON = "0 0 9 * * MON"

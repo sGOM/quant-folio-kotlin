@@ -38,6 +38,12 @@ class WorkerScheduleTest {
     }
 
     @Test
+    fun `buyback collect runs once at 19 on weekdays only`() {
+        assertEquals(listOf(LocalTime.of(19, 0)), firings("collectBuyback", LocalDate.of(2026, 11, 24)))
+        assertEquals(emptyList(), firings("collectBuyback", LocalDate.of(2026, 11, 28)))
+    }
+
+    @Test
     fun `catch up runs exactly once after startup`() {
         val s = WorkerSchedule::class.java.getMethod("catchUpMissed").getAnnotationsByType(Scheduled::class.java).single()
         assertTrue(s.initialDelay > 0)

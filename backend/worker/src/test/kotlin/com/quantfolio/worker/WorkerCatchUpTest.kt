@@ -32,7 +32,7 @@ class WorkerCatchUpTest(@Autowired private val redis: StringRedisTemplate) {
     @MockitoBean lateinit var review: MonthlyReview
 
     private val kst = ZoneId.of("Asia/Seoul")
-    private val all = listOf("snapshot_kis_stock_master", "ingest_dividends", "check_fill_quality_drift", "backup_database", "monthly_review", "backfill_dart")
+    private val all = listOf("snapshot_kis_stock_master", "ingest_dividends", "check_fill_quality_drift", "backup_database", "monthly_review", "collect_buyback", "backfill_dart")
 
     private fun at(s: String) = LocalDateTime.parse(s).atZone(kst).toInstant()
     private fun schedule(now: String) = WorkerSchedule(jobs, backup, review, redis, Clock.fixed(at(now), ZoneId.of("UTC")))
@@ -197,7 +197,30 @@ class WorkerCatchUpTest(@Autowired private val redis: StringRedisTemplate) {
         given(backup.backup()).willThrow(boom)
         given(review.run()).willThrow(boom)
         given(jobs.dartBackfill(anyInt(), anyInt())).willThrow(boom)
+        given(jobs.collectBuyback()).willThrow(boom)
         schedule("2026-11-30T11:00:00").catchUpMissed()
         assertEquals(listOf("backfill_dart"), all.filter { lastRun(it) != null })
+    }
+
+    @Test
+    fun `catchUpRunsMissedBuybackCollect`() {
+        othersDone("collect_buyback", "2026-11-30T20:00:00")
+        given(jobs.collectBuyback()).willReturn(mapOf("ok" to true))
+        schedule("2026-11-30T20:00:00").catchUpMissed()
+        verify(jobs, times(1)).collectBuyback()
+        othersDone("none", "2026-11-30T20:00:00")
+        schedule("2026-11-30T20:00:00").catchUpMissed()
+        verify(jobs, times(1)).collectBuyback()
+    }
+
+    @Test
+    fun `scheduleMarksOnlyOnSuccess`() {
+        given(jobs.collectBuyback()).willReturn(mapOf("ok" to false))
+        val s = schedule("2026-11-30T19:00:10")
+        s.collectBuyback()
+        assertEquals(null, lastRun("collect_buyback"))
+        given(jobs.collectBuyback()).willReturn(mapOf("ok" to true))
+        s.collectBuyback()
+        assertEquals(true, lastRun("collect_buyback") != null)
     }
 }
