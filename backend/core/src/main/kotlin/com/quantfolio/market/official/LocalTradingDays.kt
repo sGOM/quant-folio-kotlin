@@ -30,6 +30,15 @@ class LocalTradingDays(private val ledger: FetchLedger, private val listed: KrxH
         return weekdays.filter { state(it, entries[key(it)]) != false }
     }
 
+    /** [from, to] 의 거래일(오름차순). 구간 안 평일 중 원장이 모르는 날이 하나라도 있으면 null — 추측으로 메우지 않는다. */
+    fun knownTradingDays(from: LocalDate, to: LocalDate): List<LocalDate>? {
+        val weekdays = generateSequence(from) { it.plusDays(1) }.takeWhile { !it.isAfter(to) }.filter { !isWeekend(it) }.toList()
+        val entries = ledger.getAll(SOURCE, weekdays.map(::key))
+        val states = weekdays.map { it to state(it, entries[key(it)]) }
+        if (states.any { it.second == null }) return null
+        return states.filter { it.second == true }.map { it.first }
+    }
+
     /**
      * [day] 바로 앞 거래일. 휴장 확정·주말은 건너뛴다. 가다가 모르는 날을 만나거나 [MAX_BACK] 일 안에 없으면 null —
      * 호출자는 이를 추측으로 메우지 않고 미적재/공백으로 다룬다.
