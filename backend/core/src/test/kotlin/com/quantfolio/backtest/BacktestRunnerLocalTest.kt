@@ -164,6 +164,13 @@ class BacktestRunnerLocalTest(
     }
 
     @Test
+    fun backtestRejectsBuybackSource() {
+        val cfg = config(mapOf("momentum" to 1.0)).let { it + ("selection" to (it["selection"] as Map<*, *> + ("universe_rule" to mapOf("source" to "KOSDAQ_BUYBACK")))) }
+        val e = assertThrows<BacktestInputError> { runner.run(cfg, start, end) }
+        assertEquals("KOSDAQ_BUYBACK 은 실거래 전용입니다(백테스트 미지원).", e.message)
+    }
+
+    @Test
     fun `pead weight rejected in phase1`() {
         val e = assertThrows<BacktestInputError> { runner.run(config(mapOf("momentum" to 0.5, "pead" to 0.5)), start, end) }
         assertTrue("pead" in e.message!!, e.message)

@@ -49,4 +49,22 @@ class StrategySourceTest {
         assertEquals(300, rule(mapOf("source" to "KOSPI_MCAP", "pick" to 5, "pool_size" to 300))["pool_size"])
         assertFailsWith<StrategyConfigException> { StrategyConfigParser.parse(rebalance(mapOf("source" to "KOSPI_MCAP", "pool_size" to 301))) }
     }
+
+    private fun buyback(method: String) = mapOf(
+        "type" to "rebalance",
+        "selection" to mapOf("method" to method, "universe_rule" to mapOf("source" to "KOSDAQ_BUYBACK")),
+    )
+
+    @Test
+    fun buybackSourceRequiresMethodAll() {
+        val e = assertFailsWith<StrategyConfigException> { StrategyConfigParser.parse(buyback("momentum")) }
+        assertTrue(e.errors.any { "universe_rule.source='KOSDAQ_BUYBACK' 은 selection.method='all' 만 지원합니다." in it.msg }, e.errors.toString())
+    }
+
+    @Test
+    fun buybackSourceAllowsEmptyUniverse() {
+        @Suppress("UNCHECKED_CAST")
+        val rule = ((StrategyConfigParser.parse(buyback("all"))["selection"] as Map<String, Any?>)["universe_rule"]) as Map<String, Any?>
+        assertEquals("KOSDAQ_BUYBACK", rule["source"])
+    }
 }

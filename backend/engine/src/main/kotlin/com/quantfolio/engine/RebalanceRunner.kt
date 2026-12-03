@@ -267,7 +267,7 @@ class RebalanceRunner(strategyId: Int, ctx: RunnerContext, override val tickTime
         val method = selection["method"]
         val weighting = Cfg.get(cfg, "weighting", "equal")
         val riskLayer = Cfg.map(cfg, "risk_layer")
-        val hasRuleType = Cfg.truthy(rule["type"])
+        val hasRuleType = hasMomentumRule()
         val history = historyBarsNeeded(method, weighting, riskLayer)?.let { seedHistory(pool, it, asOf) } ?: emptyMap()
         val universe = if (hasRuleType) Rebalance.dynamicUniverse(Panel.fromSeries(history), pool, rule) else pool
         val planCfg = cfg + ("universe" to universe)
@@ -289,12 +289,15 @@ class RebalanceRunner(strategyId: Int, ctx: RunnerContext, override val tickTime
         return targets
     }
 
+    /** 모멘텀 좁히기(universe_rule.type) 적용 여부. 이벤트 소스(KOSDAQ_BUYBACK)는 사건 종목 전부를 쓰므로 type 이 있어도 좁히지 않는다. */
+    private fun hasMomentumRule(): Boolean = Cfg.truthy(rule["type"]) && Cfg.get(rule, "source", "fixed").toString() != BUYBACK_SOURCE
+
     /** 가격 히스토리가 필요하면 최소 봉 수(동적 유니버스·모멘텀·역변동성·변동성 타깃·변동성 게이트 중 최대), 필요 없으면 null. */
     private fun historyBarsNeeded(method: Any?, weighting: Any?, riskLayer: Map<String, Any?>): Int? {
         val wantVolTarget = Cfg.truthy(riskLayer["target_vol"])
         @Suppress("UNCHECKED_CAST")
         val volGate = (selection["vol_gate"] as? Map<String, Any?>).orEmpty()
-        val hasRuleType = Cfg.truthy(rule["type"])
+        val hasRuleType = hasMomentumRule()
         if (!(hasRuleType || method in setOf("momentum", "custom", "all") || weighting == "inverse_vol" || wantVolTarget || volGate.isNotEmpty())) return null
         var minBars = if (hasRuleType) Cfg.int(Cfg.get(rule, "lookback", 0)) + 1 else 0
         if (weighting == "inverse_vol") minBars = maxOf(minBars, 253)
@@ -408,6 +411,7 @@ class RebalanceRunner(strategyId: Int, ctx: RunnerContext, override val tickTime
             @Suppress("UNCHECKED_CAST")
             return (cfg["universe"] as? List<String>).orEmpty()
         }
+        if (Cfg.get(rule, "source", "fixed").toString() == BUYBACK_SOURCE) return ctx.buyback.members(MarketClock.todayKst(ctx.clock))
         // 결정일은 오늘(KST) — members 가 직전 거래일 시총을 읽는다. asOf(전 영업일)를 넘기면 하루 더 묵은 데이터로 매매한다.
         val size = rule["pool_size"]?.let { Cfg.int(it) } ?: Cfg.int(Cfg.get(rule, "pick", 20))
         return ctx.mcap.members(MarketClock.todayKst(ctx.clock), size)
@@ -512,5 +516,6 @@ class RebalanceRunner(strategyId: Int, ctx: RunnerContext, override val tickTime
 
     private companion object {
         val STATE_TTL: Duration = Duration.ofDays(90)
+        const val BUYBACK_SOURCE = "KOSDAQ_BUYBACK"
     }
 }

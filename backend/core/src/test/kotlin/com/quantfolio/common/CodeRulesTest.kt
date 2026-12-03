@@ -332,7 +332,7 @@ class CodeRulesTest {
             "SymbolCatalog.kt" to (1 to "KIS 마스터 REST 조회 - 로컬 DB 미접근"),
             "MetricsServices.kt" to (1 to "종목명 catalog.nameMap() - KIS 마스터 REST 조회, 로컬 DB 미접근"),
             "ScreenerRecommend.kt" to (2 to "종목명 catalog.nameMap() 2건 - KIS 마스터 REST 조회, 로컬 DB 미접근"),
-            "WorkerJobs.kt" to (3 to "withOutageAlert 는 알림 후 throw e 로 전부 재던짐 + 체결 정합 리포트(orders/fills DB 만) + 자사주 수집·판정(OpenDART·공시 테이블, 시장데이터 미접근)"),
+            "WorkerJobs.kt" to (4 to "withOutageAlert 는 알림 후 throw e 로 전부 재던짐 + 체결 정합 리포트(orders/fills DB 만) + 자사주 수집·판정(OpenDART·공시 테이블, 시장데이터 미접근) + 직전 성공 표시 시각 파싱 runCatching(Redis 문자열 파싱뿐)"),
         )
         private val REVIEW_DEP = Regex("""com\.quantfolio\.[\w.*]+|org\.springframework\.jdbc|\b(WorkerJobs|EntityManager)\b""")
         private val REVIEW_ALLOWED = setOf(

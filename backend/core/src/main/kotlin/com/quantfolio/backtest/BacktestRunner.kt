@@ -215,8 +215,11 @@ class BacktestRunner(
     }
 
     /** universe_rule.source 가 KOSPI_MCAP 이면 (합집합, 결정일별 후보풀). "fixed" 면 (null, null). */
-    private fun pitPool(rule: Map<String, Any?>?, start: LocalDate, end: LocalDate): Pair<List<String>?, PoolProvider?> =
-        if (Cfg.get(rule, "source", "fixed").toString() == "fixed") null to null else mcapPool(rule, start, end)
+    private fun pitPool(rule: Map<String, Any?>?, start: LocalDate, end: LocalDate): Pair<List<String>?, PoolProvider?> {
+        val source = Cfg.get(rule, "source", "fixed").toString()
+        if (source == "KOSDAQ_BUYBACK") throw BacktestInputError("KOSDAQ_BUYBACK 은 실거래 전용입니다(백테스트 미지원).")
+        return if (source == "fixed") null to null else mcapPool(rule, start, end)
+    }
 
     /**
      * KOSPI_MCAP: 결정일마다 직전 거래일 시총 상위 (pool_size ?: pick)(월 단위 아님). 그 위에 모멘텀 pick 좁히기는
