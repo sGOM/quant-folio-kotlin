@@ -112,6 +112,26 @@ class BuybackJudgeTest(
     }
 
     @Test
+    fun `empty string kind on asOf is filled like null`() {
+        val asOf = days[e0 - 1]
+        fill { i, r -> if (i < e0 && days[i] > asOf.minusDays(25)) r.copy(stockKind = "") else r }
+        file("J1", e0)
+        judge.judgePending()
+        assertJudged("J1", BuybackStatus.adopted, null)
+    }
+
+    @Test
+    fun `kind exactly 30 days before asOf still counts`() {
+        val asOf = days[e0 - 1]
+        val edge = asOf.minusDays(30)
+        assertEquals(true, edge in days) // 평일이어야 경계를 정확히 잰다
+        fill { i, r -> if (i < e0 && days[i] > edge) r.copy(stockKind = null) else r }
+        file("J1", e0)
+        judge.judgePending()
+        assertJudged("J1", BuybackStatus.adopted, null)
+    }
+
+    @Test
     fun `kind older than 30 days is not common`() {
         val asOf = days[e0 - 1]
         fill { i, r -> if (i < e0 && days[i] > asOf.minusDays(31)) r.copy(stockKind = null) else r }

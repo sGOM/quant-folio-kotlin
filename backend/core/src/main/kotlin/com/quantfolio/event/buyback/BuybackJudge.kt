@@ -76,8 +76,8 @@ class BuybackJudge(
         val row = rows[asOf]
         if (row == null || row.close == null || row.marketCap == null) return no("no_price")
         if (row.market != "KOSDAQ") return no("not_kosdaq")
-        // 주권 종류: asOf 이하 30일(달력) 안의 마지막 non-null 값. 없으면 보통주가 아니다.
-        val kind = rows.filterKeys { !it.isBefore(asOf.minusDays(KIND_FILL_DAYS)) }.entries.sortedBy { it.key }.lastOrNull { it.value.stockKind != null }?.value?.stockKind
+        // 주권 종류: asOf 이하 30일(달력) 안의 마지막 비어 있지 않은 값(H7 의 `not stock_kind` — 빈 문자열도 빈칸). 없으면 보통주가 아니다.
+        val kind = rows.filterKeys { !it.isBefore(asOf.minusDays(KIND_FILL_DAYS)) }.entries.sortedBy { it.key }.lastOrNull { !it.value.stockKind.isNullOrBlank() }?.value?.stockKind
         if (kind != COMMON_STOCK) return no("not_common")
         // 행이 없는 날은 0. 252거래일 창이 모자라면 있는 만큼(H7 의 누적합과 같다), 20일 평균은 항상 20 으로 나눈다.
         val last252 = window.takeLast(VALID_DAYS)
