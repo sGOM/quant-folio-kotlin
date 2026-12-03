@@ -115,7 +115,8 @@ class StockDailyStore(private val jdbc: NamedParameterJdbcTemplate) {
         rs.getObject("trade_date", LocalDate::class.java) to StockDaily(
             symbol = rs.getString("symbol"), market = rs.getString("market"),
             open = rs.double("open"), high = rs.double("high"), low = rs.double("low"), close = rs.double("close"),
-            volume = rs.long("volume"), prevDiff = rs.double("prev_diff"), stockKind = rs.getString("stock_kind"),
+            volume = rs.long("volume"), tradingValue = rs.long("trading_value"), marketCap = rs.long("market_cap"),
+            prevDiff = rs.double("prev_diff"), stockKind = rs.getString("stock_kind"),
         )
     }
 
