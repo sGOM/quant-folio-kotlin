@@ -107,7 +107,7 @@ class WorkerJobs(
         }) {
             try {
                 val today = kstToday()
-                val c = buybackCollector.collect(today.minusDays(BUYBACK_WINDOW_DAYS), today, backfill = false)
+                val c = buybackCollector.collect(buybackFrom(today), today, backfill = false)
                 val j = buybackJudge.judgePending()
                 log.info("자사주 수집 {} 판정 {}", c, j)
                 if (j.stillPending > 0) {
@@ -131,6 +131,17 @@ class WorkerJobs(
                 linkedMapOf<String, Any?>("ok" to false, "error" to "${e.javaClass.simpleName}: ${e.message}")
             }
         }
+
+    /**
+     * 일일 수집 시작일 = min(오늘−7일, 직전 성공 기록의 KST 날짜−1일). 워커가 7일 넘게 꺼져 있었어도 사이 공시를 메운다
+     * (스케줄 층은 성공 뒤에 기록하므로 수집 전에 읽으면 직전 성공이다). 기록이 없거나 읽을 수 없으면 오늘−7일.
+     */
+    private fun buybackFrom(today: LocalDate): LocalDate {
+        val window = today.minusDays(BUYBACK_WINDOW_DAYS)
+        val last = redis.opsForValue().get(RedisKeys.workerLastRun("collect_buyback"))
+            ?.let { runCatching { MarketClock.kstDate(java.time.Instant.parse(it)) }.getOrNull() } ?: return window
+        return minOf(window, last.minusDays(1))
+    }
 
     /** 자사주 공시 과거 적재(`quantfolio.buyback-backfill.from` 으로 [BuybackBackfillRunner] 가 부른다): from~어제, 이어서 판정. 예외는 전파. */
     fun backfillBuyback(from: LocalDate): Map<String, Any?> =
