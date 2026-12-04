@@ -4,6 +4,7 @@ import com.quantfolio.market.official.LocalTradingDays
 import com.quantfolio.market.store.StockDailyStore
 import org.springframework.stereotype.Component
 import java.time.LocalDate
+import java.time.temporal.ChronoUnit
 
 data class JudgeResult(val adopted: Int, val duplicate: Int, val ineligible: Int, val stillPending: Int)
 
@@ -65,11 +66,18 @@ class BuybackJudge(
     }
 
     /** [from, to) 의 거래일 수. from ≥ to 이면 0(같은 날 공시). 원장이 모르면 null. */
-    private fun tradingDaysBetween(from: LocalDate, to: LocalDate): Int? = days.knownTradingDays(from, to.minusDays(1))?.size
+    private fun tradingDaysBetween(from: LocalDate, to: LocalDate): Int? {
+        // 달력 400일 초과는 거래일로 126 을 확실히 넘는다 — 오래된 모르는 평일이 새 공시를 영영 막지 않게 원장을 보지 않는다.
+        if (ChronoUnit.DAYS.between(from, to) > FAR_CALENDAR_DAYS) return Int.MAX_VALUE
+        return days.knownTradingDays(from, to.minusDays(1))?.size
+    }
 
     private fun eligibility(e: BuybackEvent): Verdict {
         val asOf = days.previous(e.rceptDt) ?: return Verdict.Pending
         val window = days.knownTradingDays(asOf.minusDays(WINDOW_CALENDAR_DAYS), asOf) ?: return Verdict.Pending
+        // 거래일 원장은 KOSPI 키만 본다 — KOSDAQ 행이 아직 안 들어온 날을 "행 없음(no_price 등)"으로 영구 판정하지 않고 보류한다.
+        val loaded = daily.kosdaqDates(window.takeLast(VALUE_DAYS).first(), asOf)
+        if (!loaded.containsAll(window.takeLast(VALUE_DAYS))) return Verdict.Pending
         val rows = daily.readSymbol(e.symbol, asOf.minusDays(WINDOW_CALENDAR_DAYS), asOf).toMap()
 
         fun no(reason: String) = Verdict.Done(BuybackStatus.ineligible, reason, asOf)
@@ -89,6 +97,7 @@ class BuybackJudge(
 
     private companion object {
         const val GAP_DAYS = 126
+        const val FAR_CALENDAR_DAYS = 400L
         const val VALUE_DAYS = 20
         const val VALID_DAYS = 252
         const val MIN_VALID = 120

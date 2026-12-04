@@ -42,6 +42,7 @@ class BuybackJudgeTest(
     /** 기본 행(KOSDAQ 보통주, 거래대금 10억, 거래량 10)을 인덱스 0..599 에 적재. [mod] 가 null 을 주면 그날 행을 뺀다. */
     private fun fill(mod: (Int, StockDaily) -> StockDaily? = { _, r -> r }) {
         for (i in 0 until 600) {
+            daily.write(days[i], listOf(StockDaily("999982", market = "KOSDAQ", close = 1.0))) // 그날 KOSDAQ 적재가 끝났다는 표시(대상 종목 행이 없는 날 검증용)
             val base = StockDaily(sym, market = "KOSDAQ", close = 100.0, marketCap = 100_000_000_000L, volume = 10, tradingValue = 1_000_000_000L, stockKind = "보통주")
             mod(i, base)?.let { daily.write(days[i], listOf(it)) }
         }
@@ -203,6 +204,40 @@ class BuybackJudgeTest(
         assertEquals(JudgeResult(0, 1, 0, 0), judge.judgePending())
         assertJudged("J0", BuybackStatus.duplicate, "late_overlap")
         assertJudged("J1", BuybackStatus.adopted, null)
+    }
+
+    @Test
+    fun `asOf with kospi rows but no kosdaq rows stays pending`() {
+        fill()
+        daily.delete(days[e0 - 1])
+        daily.write(days[e0 - 1], listOf(StockDaily("999983", market = "KOSPI", close = 1.0))) // KOSPI 만 적재된 날
+        file("J1", e0)
+        assertEquals(JudgeResult(0, 0, 0, 1), judge.judgePending())
+        assertJudged("J1", BuybackStatus.pending, null)
+    }
+
+    @Test
+    fun `kosdaq rows missing inside 20 day window stays pending`() {
+        fill()
+        daily.delete(days[e0 - 10]) // 창 안 하루가 통째로 비었다(KOSDAQ 미적재)
+        file("J1", e0)
+        assertEquals(JudgeResult(0, 0, 0, 1), judge.judgePending())
+    }
+
+    @Test
+    fun `old unknown weekday does not block a filing more than 400 calendar days later`() {
+        fill()
+        file("J1", 290) // 채택 여부는 무관 — 중복이 아닌 확정 건이면 된다
+        judge.judgePending()
+        val l = event("J1").rceptDt
+        file("J2", 585) // J1 에서 달력 400일 초과
+        assertEquals(true, java.time.temporal.ChronoUnit.DAYS.between(l, days[585]) > 400)
+        // J1 접수일 근처의 평일 하나를 원장에서 지운다 — 짧은 거리라면 J2 가 보류됐을 것
+        val unknown = days[295]
+        val r = judgeWith(days - unknown).judgePending()
+        assertEquals(0, r.stillPending)
+        assertEquals(true, event("J2").status != BuybackStatus.pending)
+        assertEquals(true, event("J2").reason != "duplicate")
     }
 
     @Test

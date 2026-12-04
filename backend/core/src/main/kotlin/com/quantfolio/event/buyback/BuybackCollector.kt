@@ -2,6 +2,7 @@ package com.quantfolio.event.buyback
 
 import com.quantfolio.common.MarketClock
 import com.quantfolio.market.dart.OpenDartClient
+import com.quantfolio.market.source.SourceSchemaError
 import org.springframework.stereotype.Component
 import java.time.Clock
 import java.time.Duration
@@ -75,10 +76,16 @@ class BuybackCollector(
                     val nm = r.path("report_nm").asString("")
                     val kind = BuybackDisclosures.classify(nm)
                     if (symbol.isEmpty() || kind == null) continue
-                    val rceptDt = LocalDate.parse(r.path("rcept_dt").asString(""), ymd)
+                    val rceptNo = r.path("rcept_no").asString("")
+                    val corpCode = r.path("corp_code").asString("")
+                    val rceptDtText = r.path("rcept_dt").asString("")
+                    if (rceptNo.isBlank() || corpCode.isBlank() || rceptDtText.isBlank()) {
+                        throw SourceSchemaError("opendart", "자사주 공시 행에 rcept_no/corp_code/rcept_dt 가 비었다: $nm")
+                    }
+                    val rceptDt = LocalDate.parse(rceptDtText, ymd)
                     val fetchedAt = clock.instant()
                     if (store.insertIfAbsent(BuybackEvent(
-                            rceptNo = r.path("rcept_no").asString(""), corpCode = r.path("corp_code").asString(""),
+                            rceptNo = rceptNo, corpCode = corpCode,
                             symbol = symbol, corpName = r.path("corp_name").asString(""), reportNm = nm, rceptDt = rceptDt,
                             kind = kind, fetchedAt = fetchedAt, backfill = backfill,
                             entryFloor = BuybackDisclosures.entryFloor(rceptDt, fetchedAt, backfill),

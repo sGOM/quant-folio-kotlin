@@ -129,6 +129,18 @@ class WorkerJobsTest(
     }
 
     @Test
+    fun backfillBuybackRefusedAfterDailyCollectionStarted() {
+        val key = RedisKeys.workerLastRun("collect_buyback")
+        try {
+            redis.opsForValue().set(key, java.time.Instant.now().toString())
+            org.junit.jupiter.api.assertThrows<IllegalStateException> { jobs.backfillBuyback(LocalDate.of(2026, 1, 1)) }
+            org.mockito.Mockito.verifyNoInteractions(buybackCollector)
+        } finally {
+            redis.delete(key)
+        }
+    }
+
+    @Test
     fun collectBuybackIsBusyWhileLocked() {
         redis.opsForValue().set(RedisKeys.BUYBACK_COLLECT_LOCK, "x")
         try {

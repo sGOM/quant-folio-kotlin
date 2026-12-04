@@ -126,6 +126,12 @@ class StockDailyStore(private val jdbc: NamedParameterJdbcTemplate) {
         mapOf("from" to from, "to" to to),
     ) { rs, _ -> rs.getString(1) }.toSet()
 
+    /** [from, to] 안에 KOSDAQ 행이 하나라도 있는 날(KOSPI 만 적재되고 KOSDAQ 이 아직인 날을 가린다). */
+    fun kosdaqDates(from: LocalDate, to: LocalDate): Set<LocalDate> = jdbc.query(
+        "SELECT DISTINCT trade_date FROM stock_daily_snapshots WHERE market = 'KOSDAQ' AND trade_date BETWEEN :from AND :to",
+        mapOf("from" to from, "to" to to),
+    ) { rs, _ -> rs.getObject(1, LocalDate::class.java) }.toSet()
+
     /** 어느 종목이든 행이 있는 거래일(오름차순). */
     fun symbols(): List<String> = jdbc.query(
         "SELECT DISTINCT symbol FROM stock_daily_snapshots ORDER BY symbol", emptyMap<String, Any>(),

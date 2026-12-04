@@ -37,7 +37,7 @@ class BuybackUniverse(
 
     /** 수집 성공 표시가 직전 거래일 18:00 KST 이후여야 한다 — 없거나 읽을 수 없으면 수집 여부를 모르는 것. */
     private fun requireCollected(prev: LocalDate) {
-        val marker = redis.opsForValue().get(RedisKeys.workerLastRun("collect_buyback"))?.let { runCatching { Instant.parse(it) }.getOrNull() }
+        val marker = redis.opsForValue().get(RedisKeys.workerLastRun(COLLECT_JOB))?.let { runCatching { Instant.parse(it) }.getOrNull() }
         val needed = prev.atTime(LocalTime.of(18, 0)).atZone(MarketClock.KST).toInstant()
         if (marker == null || marker.isBefore(needed)) throw MarketDataNotLoaded(COLLECT_KIND, KEY)
     }
@@ -58,6 +58,9 @@ class BuybackUniverse(
 
     companion object {
         const val KEY = "KOSDAQ_BUYBACK"
+
+        /** 워커 일일 수집 작업 이름 — 스케줄 기록·수집 시작일·엔진 수집 확인이 모두 이 이름으로 같은 Redis 키를 본다. */
+        const val COLLECT_JOB = "collect_buyback"
         const val COLLECT_KIND = "buyback_collect"
         const val JUDGE_KIND = "buyback_judge"
         const val HOLD_TRADING_DAYS = 126

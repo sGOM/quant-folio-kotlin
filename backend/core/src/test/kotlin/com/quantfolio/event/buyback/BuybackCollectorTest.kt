@@ -112,4 +112,14 @@ class BuybackCollectorTest(
     fun collectWithoutKeyThrows() {
         assertThrows<IllegalStateException> { collector("").collect(LocalDate.of(2330, 3, 1), LocalDate.of(2330, 3, 4), false) }
     }
+
+    @Test
+    fun blankKeyFieldsThrowSchemaError() {
+        val nm = "주요사항보고서(자기주식취득결정)"
+        for (bad in listOf(row("", nm, "999991"), row("23300304000009", nm, "999991").replace("\"00000001\"", "\"\""), row("23300304000009", nm, "999991").replace("23300304\"}", "\"}"))) {
+            http.onText({ true }, body = listPage(1, 1, bad))
+            assertThrows<com.quantfolio.market.source.SourceSchemaError> { collector().collect(LocalDate.of(2330, 3, 1), LocalDate.of(2330, 3, 4), false) }
+        }
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM buyback_events WHERE rcept_no LIKE '2330%'", Int::class.java))
+    }
 }

@@ -9,6 +9,7 @@ import com.quantfolio.common.withLockOrElse
 import com.quantfolio.domain.alert.AlertSeverity
 import com.quantfolio.event.buyback.BuybackCollector
 import com.quantfolio.event.buyback.BuybackJudge
+import com.quantfolio.event.buyback.BuybackUniverse
 import com.quantfolio.market.kis.KisStockMaster
 import com.quantfolio.market.official.DividendIngest
 import com.quantfolio.market.official.OfficialIngest
@@ -138,7 +139,7 @@ class WorkerJobs(
      */
     private fun buybackFrom(today: LocalDate): LocalDate {
         val window = today.minusDays(BUYBACK_WINDOW_DAYS)
-        val last = redis.opsForValue().get(RedisKeys.workerLastRun("collect_buyback"))
+        val last = redis.opsForValue().get(RedisKeys.workerLastRun(BuybackUniverse.COLLECT_JOB))
             ?.let { runCatching { MarketClock.kstDate(java.time.Instant.parse(it)) }.getOrNull() } ?: return window
         return minOf(window, last.minusDays(1))
     }
@@ -149,6 +150,10 @@ class WorkerJobs(
             log.info("자사주 과거 적재 건너뜀 - 다른 실행이 진행 중")
             linkedMapOf<String, Any?>("ok" to false, "busy" to true)
         }) {
+            // 일일 수집이 시작된 뒤의 과거 적재는 놓친 공시를 backfill=true(진입 하한 접수일+1)로 넣어 늦은 진입 규칙을 우회한다.
+            if (redis.opsForValue().get(RedisKeys.workerLastRun(BuybackUniverse.COLLECT_JOB)) != null) {
+                throw IllegalStateException("자사주 일일 수집이 이미 시작되어(${BuybackUniverse.COLLECT_JOB} 성공 기록 있음) 과거 적재를 거부합니다 - 과거 적재는 수집 시작 전에만 쓴다")
+            }
             val c = buybackCollector.collect(from, kstToday().minusDays(1), backfill = true)
             val j = buybackJudge.judgePending()
             log.info("자사주 과거 적재 [{}~] {} 판정 {}", from, c, j)
