@@ -261,7 +261,7 @@ class RebalanceRunner(strategyId: Int, ctx: RunnerContext, override val tickTime
     // ── 계획·주문 ──
 
     /** 목표비중. 위험회피(청산)는 이 계획을 거치지 않는다 — 시장데이터 없이도 보유를 정리해야 하므로. */
-    private fun computePlan(asOf: LocalDate): Map<String, Double> {
+    private fun computePlan(asOf: LocalDate): Plan {
         val pool = resolveUniverse()
         log.info("전략 {} 후보풀 확보: {}종목", strategyId, pool.size)
         val method = selection["method"]
@@ -286,8 +286,11 @@ class RebalanceRunner(strategyId: Int, ctx: RunnerContext, override val tickTime
             val smap = if (Cfg.truthy(riskLayer["max_sector_pct"])) sectors() else null
             targets = RiskCaps.apply(targets, Panel.fromSeries(history), riskLayer, smap)
         }
-        return targets
+        // 이벤트 소스의 빈 후보풀은 확정된 "사건 0건"(만기 보유 전량 매도)이지 데이터 장애가 아니다. 풀이 있는데 목표가 빈 것은 장애.
+        return Plan(targets, confirmedEmpty = pool.isEmpty() && Cfg.get(rule, "source", "fixed").toString() == BUYBACK_SOURCE)
     }
+
+    private class Plan(val targets: Map<String, Double>, val confirmedEmpty: Boolean)
 
     /** 모멘텀 좁히기(universe_rule.type) 적용 여부. 이벤트 소스(KOSDAQ_BUYBACK)는 사건 종목 전부를 쓰므로 type 이 있어도 좁히지 않는다. */
     private fun hasMomentumRule(): Boolean = Cfg.truthy(rule["type"]) && Cfg.get(rule, "source", "fixed").toString() != BUYBACK_SOURCE
@@ -327,11 +330,12 @@ class RebalanceRunner(strategyId: Int, ctx: RunnerContext, override val tickTime
      */
     fun rebalanceOnce(now: ZonedDateTime, riskOff: Boolean, barTag: String = "rebal", liqKind: String = "regime"): Boolean {
         val asOf = ctx.common.lastBusinessDay()
+        var confirmedEmpty = false
         val targets = if (riskOff) {
             emptyMap()
         } else {
             try {
-                computePlan(asOf).also { planGapAlerted = false } // 해소 — 다음 결손은 새 에피소드
+                computePlan(asOf).also { planGapAlerted = false; confirmedEmpty = it.confirmedEmpty }.targets // 해소 — 다음 결손은 새 에피소드
             } catch (e: MarketDataNotLoaded) {
                 alertDataGap(e, "시장데이터가 적재되지 않아 이번 리밸런싱을 건너뜁니다(주문 없음, 기존 보유는 그대로)", regime = false)
                 return false
@@ -339,6 +343,8 @@ class RebalanceRunner(strategyId: Int, ctx: RunnerContext, override val tickTime
         }
         if (riskOff) {
             log.info("리밸런싱 전략 {} 레짐 위험회피 — 보유 청산·신규 매수 중단", strategyId)
+        } else if (confirmedEmpty) {
+            log.info("리밸런싱 전략 {} 후보풀 0종목(확정) — 전 보유를 목표비중 0 으로 청산", strategyId)
         } else if (targets.isEmpty()) {
             log.warn("리밸런싱 전략 {} 선정 종목 없음(데이터 부족) — 건너뜀", strategyId)
             ctx.alerts.publish(userId, strategyId, AlertSeverity.warning, "리밸런싱 발화 시점에 선정 종목이 하나도 산정되지 않아 이번 리밸런싱을 건너뜁니다(팩터/가격 데이터 조회 장애 가능). 다음 주기 재시도.", "factor_outage")

@@ -399,6 +399,32 @@ class RunnersTest(
         assertEquals(1, alerts.findAll().count { it.code == "market_data_not_loaded" && it.strategyId == sid && it.severity == AlertSeverity.critical })
     }
 
+    private fun buybackCfg() = rebalCfg(listOf(sym()), mapOf("selection" to mapOf("method" to "all", "universe_rule" to mapOf("source" to "KOSDAQ_BUYBACK"))))
+
+    @Test
+    fun `buyback empty universe is confirmed all cash and sells holdings`() {
+        given(buyback.members(anyDate())).willReturn(emptyList())
+        val (uid, sid) = strategy(buybackCfg())
+        val held = listOf(sym(), sym())
+        held.forEach {
+            broker.quotes[it] = BigDecimal("1000")
+            positions.save(Position(uid, sid, it, BigDecimal("10"), BigDecimal("900"), brokerAccountKey = TEST_KIS_ACCOUNT_KEY))
+        }
+        rebal(sid).tickOnce()
+        assertEquals(held.toSet(), ordersOf(sid).filter { it.side == "sell" }.map { it.symbol }.toSet())
+        assertTrue(alerts.findAll().none { it.code == "factor_outage" && it.strategyId == sid })
+    }
+
+    @Test
+    fun `buyback non-empty universe with no price data still skips with factor outage`() {
+        given(buyback.members(anyDate())).willReturn(listOf(sym())) // 시세 없음 -> 목표 비어 있음
+        val (uid, sid) = strategy(buybackCfg())
+        positions.save(Position(uid, sid, sym(), BigDecimal("10"), BigDecimal("900"), brokerAccountKey = TEST_KIS_ACCOUNT_KEY))
+        rebal(sid).tickOnce()
+        assertTrue(ordersOf(sid).isEmpty())
+        assertEquals(1, alerts.findAll().count { it.code == "factor_outage" && it.strategyId == sid })
+    }
+
     @Test
     fun `KOSPI_MCAP universe resolves from local`() {
         val members = (1..2).map { sym() }
