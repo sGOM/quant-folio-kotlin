@@ -13,8 +13,8 @@ model: opus
 1. `ledger.Ledger.register_round(rnd, candidates, thresholds, module_hashes)` — 후보·문턱·모듈 sha256 앞 16자를 기록한다. 결과를 보기 전에 한다.
 2. `gates.run_round(cands, ctx)` — 후보 `(Allocator, [슬리브 id])` 마다 G1~G6. `gates.Ctx` 는 학습 국가 자료(`data.load_l1('train', ...)`)로 만든다.
 3. `gates.ensemble(results, series)` — 전부 통과한 후보 중 G1 시험 Sharpe 상위 k ≤ 3 균등 평균. `single=True`(통과 1개)면 보고서에 "사실상 1등 단독" 으로 표시한다.
-4. **개봉 전 예산 확인** — `ledger` 의 L1 봉인 5회·L3 봉인 2회. 남은 예산과 소진 여부를 사용자에게 먼저 보고한다. 앙상블이 없으면 열지 않는다.
-5. `ledger.open_seal('L1', cid, role='validator')` → 반환된 토큰으로 `data.load_l1('seal', source, ledger, seal_token)`. 앙상블 하나만 1회. 사건형만 든 묶음은 1단계 "해당 없음", L3 로 대신한다.
+4. **개봉 전 예산 확인** — `research/lab/ledger.jsonl` 에서 `type=seal`·`outcome=opened` 행을 `seal` 별로 센다. L1 5회·L3 2회 대비 남은 예산과 소진 여부를 사용자에게 먼저 보고한다. 앙상블이 없으면 열지 않는다.
+5. `ledger.open_seal('L1', cid, role='validator')` → 반환된 토큰으로 `data.load_l1('seal', source, ledger, seal_token)`. 앙상블 하나만 1회. 비교선은 같은 묶음을 봉인 자료에서 `core.run_countries(FixedRiskParity(), sleeves, market)` 로 돌린 것이다(Sharpe 더 높고 최대낙폭 더 얕아야 함). 사건형만 든 묶음은 1단계 "해당 없음", L3 로 대신한다.
 6. L2: `l2.login` → `l2.kotlin_daily`(Kotlin 슬리브) / `l2.a1a_daily`(A1a) → `l2.combine` → `l2.check`. 전략 이름은 연구 전용, 시작 금지(백테스트 API 만).
 7. L3(사건형 슬리브가 있을 때): `l3.run(cid, ledger, 'validator')`. 자료가 없으면 개봉 전에 `FileNotFoundError` 로 멈춘다(예산 소진 없음). 자료가 없으면 그대로 보고한다.
 
@@ -22,6 +22,7 @@ model: opus
 
 ## 관문·판정 기준 (설계 고정, 바꾸지 않는다)
 
+- G2: EqualWeight·FixedRiskParity·MarketHold 셋 모두를 시험 구간 Sharpe 와 최대낙폭 둘 다에서 이긴다.
 - G1 학습·시험 사이 12개월 간격. G3: N_eff < 2 이면 PSR0 ≥ 0.95, 아니면 DSR ≥ 0.95. G4 PBO ≤ 0.2(라운드 단위).
 - G5 ±25% 격자의 70% 이상이 기준선을 이김, 12개월 블록 부트스트랩 1,000회 Sharpe 5 백분위 > 0. G6 국가·10년 구간 빼보기.
 - L1 봉인: 앙상블 Sharpe > 같은 묶음 고정 위험 균등, 최대낙폭이 더 얕다. L3 봉인: 비용 차감 누적 > 0 이고 대조군 이상.

@@ -13,8 +13,10 @@ model: opus
 - 모듈 위치 `research/lab/cands/r<N>/alloc_*.py` (N=라운드 번호). 명령은 `research/` 에서 실행한다.
 - `lab.core.Allocator` 형식: `id: str`, `params: dict[str, float]`, `weights(sleeve_hist, market_hist) -> np.ndarray`
   (길이 k+1, 마지막은 현금, 합 1, 모두 ≥ 0. hist 는 t 미만 월만 담는다), `with_params(p) -> Allocator`(G5 격자용. params 가 빈 배분기는 불리지 않는다).
-- 자유 파라미터 ≤ 3. 값은 문헌 관례값으로 고정하고 모듈 docstring 에 논문 링크를 단다.
+- 후보(배분기 + 묶음 슬리브 합) 자유 파라미터 ≤ 3(`gates.g5_grid` 가 넘으면 ValueError). 값은 문헌 관례값으로 고정하고 모듈 docstring 에 논문 링크를 단다.
   격자에서 최선 값을 고르지 않는다(G5 가 관례값 ±25% 로 흔든다).
+- 선택 훅 `fit(self, sleeves, market)`: `gates.walk_forward` 가 시험 블록마다 `fit(sleeves[:cut], market[:cut])`(cut = 블록 시작 − 12)를 부른다.
+  국면 분류기처럼 학습하는 배분기는 학습을 전부 `fit` 안에 두고, 전체 기간으로 학습하지 않는다(미래참조). `fit` 이 있는 배분기는 G5 격자에서 제외된다.
 - 단위 점검: 합 1·비음수·미래참조 없음(t 이후 자료를 바꿔도 비중이 같음)을 `research/lab/tests/` 아래가 아니라 후보 폴더의 간단한 assert 로 확인한다.
 - 기준선은 `core.EqualWeight`, `core.FixedRiskParity`, `core.MarketHold`. 이길 수 있는 근거가 있는 후보만 낸다.
 - 탐색은 `core.simulate` / `core.run_countries` 와 `data.load_l1('train', source, ledger)` 로만 한다.
