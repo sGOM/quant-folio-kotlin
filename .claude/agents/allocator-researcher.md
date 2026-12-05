@@ -18,7 +18,7 @@ model: opus
   격자에서 최선 값을 고르지 않는다(G5 가 관례값 ±25% 로 흔든다).
 - 선택 훅 `fit(self, sleeves, market)`: 받는 형태는 `sleeves [t, L, k]`·`market [t, L]`(L2 에서는 L = 1). `weights` 는 국가 하나의 `[t, k]`·`[t]` 를 받는다.
   `gates.walk_forward` 는 시험 블록마다 `fit(sleeves[:cut], market[:cut])`(cut = 블록 시작 − 12), `l2.combine` 은 해마다 한 번(cut = 그 달 − 12) 부른다.
-  `fit` 은 부를 때마다 학습 상태를 처음부터 다시 만든다(이전 fit 상태를 이어 쓰면 미래참조). 학습은 전부 `fit` 안에 둔다. `fit` 이 있는 배분기는 G5 격자에서 제외된다.
+  `fit` 은 부를 때마다 학습 상태를 처음부터 다시 만든다(이전 fit 상태를 이어 쓰면 미래참조). fit 은 이력이 짧으면(cut < 12개월) 불리지 않을 수 있다; weights 는 fit 전 상태에서도 동작해야 한다. 학습은 전부 `fit` 안에 둔다. `fit` 이 있는 배분기는 G5 격자에서 제외된다.
 - 단위 점검: 합 1·비음수·미래참조 없음(t 이후 자료를 바꿔도 비중이 같음)을 `research/lab/tests/` 아래가 아니라 후보 폴더의 간단한 assert 로 확인한다.
 - 기준선은 `core.EqualWeight`, `core.FixedRiskParity`, `core.MarketHold`. 이길 수 있는 근거가 있는 후보만 낸다.
 - 탐색은 `core.simulate` / `core.run_countries` 와 `data.load_explore(source, ledger)` 로만 한다.
