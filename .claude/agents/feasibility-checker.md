@@ -9,7 +9,8 @@ model: sonnet
 
 ## 후보마다 세 가지를 판정한다
 
-1. **자료:** `자료 있음` / `자료 없음`. L1 은 `research/lab/data.py` 의 `_file` 규칙(`mkt`·`pf`·기타 폴더 CSV)으로 필요한 파일이 있는지, L2 는 DB(2014-01 ~)·KRX 2010~2013 범위에 드는지 본다. `research/data/` 안은 열지 않고 존재 여부와 `data.py` 만 본다.
+1. **자료:** `자료 있음` / `자료 없음(수집 필요)`. L1 은 `research/lab/data.py` 의 `_file` 규칙(`mkt`·`pf`·기타 폴더 CSV)으로 필요한 파일이 있는지, L2 는 DB(2014-01 ~)·KRX 2010~2013 범위에 드는지 본다. `research/data/` 안은 열지 않고 존재 여부와 `data.py` 만 본다.
+   - 현재 받은 L1 자료는 국가별 `themes`·`mkt` 뿐이다. 한국 외 `factors`·`pf`(특성 3분위 롱온리) 파일은 없다. 그것을 쓰는 대리(롱온리 3분위 등)는 `자료 없음(수집 필요: lab.fetch 로 해당 소스)` 으로 판정한다.
 2. **엔진:** `엔진 지원` / `엔진 미지원(필요 기능)`. Kotlin 설정 문법은 `backend/core/src/main/kotlin/com/quantfolio/strategy/StrategySchemas.kt` 기준이다. 지원하지 않는 규칙이면 필요한 기능을 한 줄로 적는다. Python 구현(`l2.a1a_daily` 류)이 필요한 경우도 그렇게 적는다.
 3. **비용·유동성:** `가능` / `불가`. 비용은 `h7_rules.BUY`(0.315%)·`SELL`(0.615%) 기준, 유동성은 종목 수·거래대금으로 어림한다. 근거 없이 "충분하다" 고 쓰지 않는다.
 
