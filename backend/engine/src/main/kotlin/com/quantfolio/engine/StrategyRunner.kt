@@ -49,7 +49,7 @@ class StrategyRunner(strategyId: Int, ctx: RunnerContext) : BaseRunner(strategyI
         val end = ctx.clock.instant()
         val start = end.minus(Duration.ofDays(needBars * 4L * 2))
         ctx.market.coverage.require(symbol, end.minus(Duration.ofDays(needBars * 3L)).atZone(ZoneOffset.UTC).toLocalDate(), ctx.common.lastBusinessDay())
-        bars = barsWithBackfill(symbol, start, end, needBars + 1, "시드")
+        bars = localBars(symbol, start, end, needBars + 1, "시드")
         seeded = true
     }
 

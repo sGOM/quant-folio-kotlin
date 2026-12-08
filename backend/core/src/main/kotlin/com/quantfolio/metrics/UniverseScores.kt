@@ -26,15 +26,19 @@ interface FactorInputs {
     fun dartEnabled(): Boolean
 }
 
+/** 웹(스크리너·추천)과 엔진(`LocalMarketData`, [remote] = false)이 같이 쓰는 팩터 입력. */
 @Component
 class LiveFactorInputs(
     private val dart: DartFinancials,
     @Qualifier("local") private val snapshots: SnapshotSource,
     private val sectorMaps: LocalSectorMap,
+    /** false = DART 재무를 로컬에서만 읽는다(엔진). pead 는 원격 공시 달력이 필요해 로컬 전용이면 미적재로 멈춘다. */
+    private val remote: Boolean = true,
 ) : FactorInputs {
-    override fun qualityMetrics(codes: List<String>, asOf: LocalDate, useTtm: Boolean) = dart.metricsBySymbol(codes, asOf, useTtm)
-    override fun peadSue(codes: List<String>, asOf: LocalDate, lookbackQ: Int) = dart.peadSueBySymbol(codes, asOf, lookbackQ)
-    /** 로컬 시총(엔진 `LocalMarketData` 와 같다). 휴장일이면 빈 맵, 미적재면 [MarketDataNotLoaded]. */
+    override fun qualityMetrics(codes: List<String>, asOf: LocalDate, useTtm: Boolean) = dart.metricsBySymbol(codes, asOf, useTtm, remote)
+    override fun peadSue(codes: List<String>, asOf: LocalDate, lookbackQ: Int): Map<String, Double> =
+        if (remote) dart.peadSueBySymbol(codes, asOf, lookbackQ) else throw MarketDataNotLoaded("unsupported_in_phase1", "pead")
+    /** 로컬 시총. 휴장일이면 빈 맵, 미적재면 [MarketDataNotLoaded]. */
     override fun marketCaps(asOf: LocalDate): Map<String, Long> =
         snapshots.marketCap(asOf, listOf("KOSPI", "KOSDAQ")).mapNotNull { r -> r.marketCap?.let { r.symbol to it } }.toMap()
     override fun sectorMap(asOf: LocalDate) = sectorMaps.sectorMap(asOf)

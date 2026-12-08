@@ -218,6 +218,18 @@ class Reconciler(
     private data class RecordedHoldings(val net: BigDecimal, val sold: BigDecimal)
 
     /**
+     * 락 밖에서 증권사로부터 얻은 한 주문의 근거. [kisFilled] -1 = 체결조회 안 함·실패(목록 행 누적이 더 크면 그 값), [terminal] = 그 누적이 최종(토스),
+     * [row] = 주문일 목록의 이 주문번호 행(종목·방향 일치, 정확히 하나), [rowAmbiguous] = 같은 번호 행이 여럿이거나 종목·방향이 달라 판단 보류,
+     * [candidates] = 접수불명 주문에 붙일 수 있는 목록 번호, [modified] = 체결이 있는 정정·취소 후손 행,
+     * [dayList] = 주문일이 지난 접수불명 주문의 완결된 주문일 목록(미지원·조회 실패면 null), [snapshot] = 잔고 교차확인용(대상 아니면 null).
+     */
+    private data class Evidence(
+        val kisFilled: Int = -1, val avg: BigDecimal? = null, val terminal: Boolean = false, val snapshot: BalanceSnapshot? = null,
+        val row: BrokerOrderRow? = null, val rowAmbiguous: Boolean = false, val candidates: List<String> = emptyList(),
+        val modified: List<BrokerOrderRow> = emptyList(), val dayList: List<BrokerOrderRow>? = null,
+    )
+
+    /**
      * 잔고 교차확인 결과. [NONE] 만 "더 배정할 수량이 없다"는 확정(종결 근거가 될 수 있다).
      * [HELD](잔고 추정 대상 아님·보류)는 기존처럼 접수불명 알림 근거지만 종결 근거가 아니고, [UNDETERMINED](조회 실패·단가 불명)는 둘 다 아니다.
      */
@@ -537,7 +549,7 @@ class Reconciler(
         /** 주문일(KST) 하루의 [시작, 끝) 경계 쿼리 인자 — 주문번호는 날짜가 다르면 다시 쓰일 수 있다. */
         private fun dayBounds(day: LocalDate) = mapOf(
             "dayStart" to Timestamp.from(MarketClock.kstStart(day)),
-            "dayEnd" to Timestamp.from(day.plusDays(1).atStartOfDay(MarketClock.KST).toInstant()),
+            "dayEnd" to Timestamp.from(MarketClock.kstStart(day.plusDays(1))),
         )
 
         /** 락 안: 주문번호 회수. 여전히 번호가 없고 그 번호가 같은 사용자·계좌의 같은 주문일 다른 주문에 없을 때만 한 문장으로 붙인다. 체결 반영은 다음 pass 의 주문번호 경로. */
@@ -580,61 +592,7 @@ class Reconciler(
             val orderDay = MarketClock.kstDate(seen.createdAt)
             // 근거를 얻기 전에 판정 — 종결에는 주문일이 끝난 뒤(더 체결될 수 없을 때) 얻은 근거만 쓴다.
             val pastDay = orderDay.isBefore(MarketClock.todayKst(clock))
-            var kisFilled = -1
-            var avg: BigDecimal? = null
-            var terminal = false
-            var snapshot: BalanceSnapshot? = null
-            var row: BrokerOrderRow? = null
-            var rowAmbiguous = false
-            var candidates = emptyList<String>()
-            var modified = emptyList<BrokerOrderRow>()
-            var dayList: List<BrokerOrderRow>? = null
-            if (verified && b != null) {
-                if (!odno.isNullOrEmpty()) {
-                    try {
-                        val info = b.getOrderExecution(odno, seen.symbol, orderDay)
-                        kisFilled = info.filledQty
-                        avg = info.avgPrice
-                        terminal = info.terminal // 조회가 성공했을 때만 의미가 있다
-                        notes += "체결조회 누적 ${grouped(kisFilled)}주${if (terminal) "(증권사 종료 상태)" else ""}"
-                    } catch (e: BrokerError) {
-                        log.debug("체결 재조회 실패 order={}: {}", seen.id, e.message)
-                        count("errors")
-                        notes += "체결조회가 실패했습니다"
-                    }
-                    if (pastDay && kisFilled < seen.qty.toInt()) {
-                        val list = orderList(seen.userId, b, orderDay)
-                        // 정정·취소 행(원주문번호 있음)은 이 주문번호의 행이 아니다.
-                        val rows = list?.filter { it.orderNo == odno && it.originalOrderNo == null }.orEmpty()
-                        if (rows.size == 1 && rows[0].symbol == seen.symbol && rows[0].side == seen.side) {
-                            row = rows[0]
-                        } else if (rows.isNotEmpty()) {
-                            log.warn("주문 목록의 같은 주문번호 행이 {}건이거나 종목·방향이 달라 판단 보류 order={} odno={}", rows.size, seen.id, odno)
-                            rowAmbiguous = true
-                            count("errors")
-                            notes += "주문 목록의 같은 주문번호 행이 ${rows.size}건이거나 종목·방향이 다릅니다"
-                        } else if (list != null) {
-                            notes += "증권사 주문 목록에 이 주문번호의 행이 없습니다"
-                        } else {
-                            notes += if ((seen.userId to orderDay) in failedLists) "주문 목록 조회가 실패했습니다" else "증권사가 주문 목록 조회를 지원하지 않습니다"
-                        }
-                        // 사람이 앱에서 정정하면 그 뒤 체결은 정정 주문번호의 행에 잡힌다 — 원주문 행만 보면 체결 누락을 종결로 확정한다.
-                        val descendants = list?.let { descendants(it, odno) }.orEmpty()
-                        if (descendants.sumOf { it.filledQty } > 0) modified = descendants
-                        // 목록 행의 총 체결은 체결조회와 같은 누적 근거 — 더 큰 쪽으로 증분 반영한다.
-                        row?.takeIf { it.filledQty > kisFilled }?.let { kisFilled = it.filledQty; avg = it.avgPrice }
-                    }
-                } else {
-                    candidates = attachCandidates(seen, b, orderDay)
-                    if (pastDay) dayList = orderList(seen.userId, b, orderDay) // attachCandidates 가 캐시한 것 — 추가 조회 없음
-                }
-                // 붙일 번호·목록 행(판단 보류 포함)·정정 체결·종료 상태가 있으면 잔고를 보지 않는다 — 증권사가 이 주문의 체결을 직접 말하고 있다.
-                if (kisFilled <= 0 && candidates.size != 1 && row == null && !rowAmbiguous && modified.isEmpty() && !terminal) {
-                    snapshot = balanceEvidence(seen, b, pastDay)
-                }
-            } else if (verified) {
-                notes += "증권사 클라이언트를 만들지 못했습니다"
-            }
+            val ev = gatherEvidence(seen, b, verified, orderDay, pastDay)
             // 알림은 락을 놓은 뒤에 낸다.
             var lockBusy = false
             val alert = redis.withLockOrElse(RedisKeys.reconcileLock(id), Duration.ofSeconds(RedisKeys.RECONCILE_LOCK_TTL_SECONDS), busy = { lockBusy = true; null }) {
@@ -653,8 +611,8 @@ class Reconciler(
                     return@withLockOrElse null
                 }
                 // 후보가 정확히 하나일 때만 붙이고 그 pass 는 거기서 끝(잔고 교차확인을 같은 pass 에 돌리지 않는다).
-                if (candidates.size == 1) return@withLockOrElse attachOrderNumber(order, candidates.single())
-                applyEvidence(order, seen.status, kisFilled, avg, terminal, snapshot, pastDay, row, rowAmbiguous, candidates.size, modified, dayList)
+                if (ev.candidates.size == 1) return@withLockOrElse attachOrderNumber(order, ev.candidates.single())
+                applyEvidence(order, seen.status, pastDay, ev)
             }
             alert?.invoke()
             // 재확인 주기: 오늘 주문은 매 pass, 락이 바빴던 pass 는 진전 없음으로 치지 않는다(다음 pass 에 바로 다시).
@@ -668,17 +626,75 @@ class Reconciler(
             if (recheck && !odno.isNullOrEmpty() && !escalated) alertUnresolved(seen, fills.recordedQty(id), notes.toList())
         }
 
+        /** 락 밖: 증권사 근거(체결조회·주문일 목록·잔고). 근거를 못 얻는 경우(계좌 미확인·브로커 없음)는 빈 [Evidence]. */
+        private fun gatherEvidence(seen: Order, b: BrokerClient?, verified: Boolean, orderDay: LocalDate, pastDay: Boolean): Evidence {
+            if (!verified) return Evidence()
+            if (b == null) {
+                notes += "증권사 클라이언트를 만들지 못했습니다"
+                return Evidence()
+            }
+            val odno = seen.kisOrderId
+            var kisFilled = -1
+            var avg: BigDecimal? = null
+            var terminal = false
+            var snapshot: BalanceSnapshot? = null
+            var row: BrokerOrderRow? = null
+            var rowAmbiguous = false
+            var candidates = emptyList<String>()
+            var modified = emptyList<BrokerOrderRow>()
+            var dayList: List<BrokerOrderRow>? = null
+            if (!odno.isNullOrEmpty()) {
+                try {
+                    val info = b.getOrderExecution(odno, seen.symbol, orderDay)
+                    kisFilled = info.filledQty
+                    avg = info.avgPrice
+                    terminal = info.terminal // 조회가 성공했을 때만 의미가 있다
+                    notes += "체결조회 누적 ${grouped(kisFilled)}주${if (terminal) "(증권사 종료 상태)" else ""}"
+                } catch (e: BrokerError) {
+                    log.debug("체결 재조회 실패 order={}: {}", seen.id, e.message)
+                    count("errors")
+                    notes += "체결조회가 실패했습니다"
+                }
+                if (pastDay && kisFilled < seen.qty.toInt()) {
+                    val list = orderList(seen.userId, b, orderDay)
+                    // 정정·취소 행(원주문번호 있음)은 이 주문번호의 행이 아니다.
+                    val rows = list?.filter { it.orderNo == odno && it.originalOrderNo == null }.orEmpty()
+                    if (rows.size == 1 && rows[0].symbol == seen.symbol && rows[0].side == seen.side) {
+                        row = rows[0]
+                    } else if (rows.isNotEmpty()) {
+                        log.warn("주문 목록의 같은 주문번호 행이 {}건이거나 종목·방향이 달라 판단 보류 order={} odno={}", rows.size, seen.id, odno)
+                        rowAmbiguous = true
+                        count("errors")
+                        notes += "주문 목록의 같은 주문번호 행이 ${rows.size}건이거나 종목·방향이 다릅니다"
+                    } else if (list != null) {
+                        notes += "증권사 주문 목록에 이 주문번호의 행이 없습니다"
+                    } else {
+                        notes += if ((seen.userId to orderDay) in failedLists) "주문 목록 조회가 실패했습니다" else "증권사가 주문 목록 조회를 지원하지 않습니다"
+                    }
+                    // 사람이 앱에서 정정하면 그 뒤 체결은 정정 주문번호의 행에 잡힌다 — 원주문 행만 보면 체결 누락을 종결로 확정한다.
+                    val descendants = list?.let { descendants(it, odno) }.orEmpty()
+                    if (descendants.sumOf { it.filledQty } > 0) modified = descendants
+                    // 목록 행의 총 체결은 체결조회와 같은 누적 근거 — 더 큰 쪽으로 증분 반영한다.
+                    row?.takeIf { it.filledQty > kisFilled }?.let { kisFilled = it.filledQty; avg = it.avgPrice }
+                }
+            } else {
+                candidates = attachCandidates(seen, b, orderDay)
+                if (pastDay) dayList = orderList(seen.userId, b, orderDay) // attachCandidates 가 캐시한 것 — 추가 조회 없음
+            }
+            // 붙일 번호·목록 행(판단 보류 포함)·정정 체결·종료 상태가 있으면 잔고를 보지 않는다 — 증권사가 이 주문의 체결을 직접 말하고 있다.
+            if (kisFilled <= 0 && candidates.size != 1 && row == null && !rowAmbiguous && modified.isEmpty() && !terminal) {
+                snapshot = balanceEvidence(seen, b, pastDay)
+            }
+            return Evidence(kisFilled, avg, terminal, snapshot, row, rowAmbiguous, candidates, modified, dayList)
+        }
+
         /**
-         * 락 안: 락 밖에서 얻은 근거를 지금 기록된 수량 대비 증분으로 반영하고, 주문일이 지난 주문은 확실한 근거가 있을 때만 종결한다. 내야 할 알림을 돌려준다.
-         * [row] 는 주문일 목록의 이 주문번호 행(종목·방향 일치, 정확히 하나), [candidates] 는 접수불명 주문의 목록 후보 수.
-         * [terminal] 은 체결조회가 종료 상태로 보고한 누적([kisFilled])이 최종이라는 뜻(토스), [modified] 는 체결이 있는 정정·취소 후손 행들,
-         * [dayList] 는 주문일이 지난 접수불명 주문의 완결된 주문일 목록(미지원·조회 실패면 null).
+         * 락 안: 락 밖에서 얻은 근거([ev])를 지금 기록된 수량 대비 증분으로 반영하고, 주문일이 지난 주문은 확실한 근거가 있을 때만 종결한다. 내야 할 알림을 돌려준다.
+         * [seenStatus] 는 근거를 얻기 전에 읽은 상태(상태 보정의 조건부 update 기준).
          */
-        private fun applyEvidence(
-            order: Order, seenStatus: OrderStatus, kisFilled: Int, avg: BigDecimal?, terminal: Boolean, snapshot: BalanceSnapshot?,
-            pastDay: Boolean, row: BrokerOrderRow?, rowAmbiguous: Boolean, candidates: Int,
-            modified: List<BrokerOrderRow>, dayList: List<BrokerOrderRow>?,
-        ): (() -> Unit)? {
+        private fun applyEvidence(order: Order, seenStatus: OrderStatus, pastDay: Boolean, ev: Evidence): (() -> Unit)? {
+            val (kisFilled, avg, terminal, snapshot, row, rowAmbiguous, candidateNos, modified, dayList) = ev
+            val candidates = candidateNos.size
             val target = order.qty.toInt()
             val already = fills.recordedQty(order.id!!)
             if (order.kisOrderId.isNullOrEmpty()) {

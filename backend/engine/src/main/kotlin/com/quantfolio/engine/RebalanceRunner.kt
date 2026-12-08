@@ -52,9 +52,11 @@ class RebalanceRunner(strategyId: Int, ctx: RunnerContext, override val tickTime
     @Suppress("UNCHECKED_CAST")
     private val rule get() = (selection["universe_rule"] as? Map<String, Any?>).orEmpty()
 
+    /** 후보풀 출처(`universe_rule.source`): fixed·KOSPI_MCAP·KOSDAQ_BUYBACK. */
+    private val source get() = Cfg.get(rule, "source", "fixed").toString()
+
     override fun logStart() {
-        val src = Cfg.get(rule, "source", "fixed").toString()
-        val pool = if (src != "fixed") src else "${(cfg["universe"] as? List<*>).orEmpty().size}종목"
+        val pool = if (source != "fixed") source else "${(cfg["universe"] as? List<*>).orEmpty().size}종목"
         log.info("리밸런싱 전략 {} 실행 시작 (universe={}, {})", strategyId, pool, cfg["cadence"])
     }
 
@@ -275,9 +277,7 @@ class RebalanceRunner(strategyId: Int, ctx: RunnerContext, override val tickTime
             @Suppress("UNCHECKED_CAST")
             val fw = (selection["factor_weights"] as? Map<String, Any?>)?.mapValues { Cfg.num(it.value) }
             val w = fw?.takeIf { it.isNotEmpty() } ?: FactorScores.DEFAULT_WEIGHTS
-            for (k in listOf("pead")) {
-                if ((w[k] ?: 0.0) > 0) throw MarketDataNotLoaded("unsupported_in_phase1", "$k 팩터(공식 경로에 입력 없음) — 가중치를 0 으로 두세요")
-            }
+            Rebalance.unsupportedFactor(w)?.let { throw MarketDataNotLoaded("unsupported_in_phase1", "$it 팩터(공식 경로에 입력 없음) — 가중치를 0 으로 두세요") }
             scores = ctx.market.scores.compute(universe, asOf, scoreParams(fw))
         }
         var targets = Rebalance.targetWeights(history, planCfg, scores)
@@ -286,13 +286,13 @@ class RebalanceRunner(strategyId: Int, ctx: RunnerContext, override val tickTime
             targets = RiskCaps.apply(targets, Panel.fromSeries(history), riskLayer, smap)
         }
         // 이벤트 소스의 빈 후보풀은 확정된 "사건 0건"(만기 보유 전량 매도)이지 데이터 장애가 아니다. 풀이 있는데 목표가 빈 것은 장애.
-        return Plan(targets, confirmedEmpty = pool.isEmpty() && Cfg.get(rule, "source", "fixed").toString() == BUYBACK_SOURCE)
+        return Plan(targets, confirmedEmpty = pool.isEmpty() && source == BUYBACK_SOURCE)
     }
 
     private class Plan(val targets: Map<String, Double>, val confirmedEmpty: Boolean)
 
     /** 모멘텀 좁히기(universe_rule.type) 적용 여부. 이벤트 소스(KOSDAQ_BUYBACK)는 사건 종목 전부를 쓰므로 type 이 있어도 좁히지 않는다. */
-    private fun hasMomentumRule(): Boolean = Cfg.truthy(rule["type"]) && Cfg.get(rule, "source", "fixed").toString() != BUYBACK_SOURCE
+    private fun hasMomentumRule(): Boolean = Cfg.truthy(rule["type"]) && source != BUYBACK_SOURCE
 
     /** 가격 히스토리가 필요하면 최소 봉 수(동적 유니버스·모멘텀·역변동성·변동성 타깃·변동성 게이트 중 최대), 필요 없으면 null. */
     private fun historyBarsNeeded(method: Any?, weighting: Any?, riskLayer: Map<String, Any?>): Int? {
@@ -384,7 +384,7 @@ class RebalanceRunner(strategyId: Int, ctx: RunnerContext, override val tickTime
         val ma = Cfg.int(Cfg.get(rf, "ma_period", 200))
         val exitB = maxOf(0.0, Cfg.num(Cfg.or(rf, "exit_buffer_pct", 0.0)))
         val reB = maxOf(0.0, Cfg.num(Cfg.or(rf, "reentry_buffer_pct", 0.0)))
-        val ticker = mapOf("KOSPI" to "1001", "KOSDAQ" to "2001")[Cfg.get(rf, "index", "KOSPI")] ?: "1001"
+        val ticker = Rebalance.regimeIndexCode(rf)
         val asOf = ctx.common.lastBusinessDay()
         val bars = ctx.market.snapshots.indexOhlcv(MetricsCommon.approxStart(asOf, ma + 10), asOf, ticker)
         if (bars.isNullOrEmpty()) {
@@ -412,11 +412,11 @@ class RebalanceRunner(strategyId: Int, ctx: RunnerContext, override val tickTime
      * pick 으로 좁히는 모멘텀 단계는 [computePlan] 의 `Rebalance.dynamicUniverse` 가 한다.
      */
     private fun resolveUniverse(): List<String> {
-        if (Cfg.get(rule, "source", "fixed").toString() == "fixed") {
+        if (source == "fixed") {
             @Suppress("UNCHECKED_CAST")
             return (cfg["universe"] as? List<String>).orEmpty()
         }
-        if (Cfg.get(rule, "source", "fixed").toString() == BUYBACK_SOURCE) return ctx.buyback.members(MarketClock.todayKst(ctx.clock))
+        if (source == BUYBACK_SOURCE) return ctx.buyback.members(MarketClock.todayKst(ctx.clock))
         // 결정일은 오늘(KST) — members 가 직전 거래일 시총을 읽는다. asOf(전 영업일)를 넘기면 하루 더 묵은 데이터로 매매한다.
         val size = rule["pool_size"]?.let { Cfg.int(it) } ?: Cfg.int(Cfg.get(rule, "pick", 20))
         return ctx.mcap.members(MarketClock.todayKst(ctx.clock), size)
@@ -456,7 +456,7 @@ class RebalanceRunner(strategyId: Int, ctx: RunnerContext, override val tickTime
         val out = linkedMapOf<String, Series>()
         universe.forEachIndexed { i, sym ->
             ctx.market.coverage.require(sym, start.atZone(ZoneOffset.UTC).toLocalDate(), asOf) // 거래일 누락이면 MarketDataNotLoaded
-            val bars = barsWithBackfill(sym, start, end, need, "리밸런싱 시드")
+            val bars = localBars(sym, start, end, need, "리밸런싱 시드")
             out[sym] = bars.closeSeries()
             if ((i + 1) % 20 == 0 || i + 1 == universe.size) log.info("전략 {} 히스토리 시딩 진행: {}/{}", strategyId, i + 1, universe.size)
         }

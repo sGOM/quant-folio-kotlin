@@ -19,6 +19,7 @@ import com.quantfolio.quant.Cfg
 import com.quantfolio.quant.Panel
 import com.quantfolio.quant.Series
 import com.quantfolio.quant.pyJsonDumps
+import com.quantfolio.rebalance.Rebalance
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.stereotype.Component
@@ -118,7 +119,7 @@ class BacktestRunner(
 
         val rf = Cfg.map(config, "regime_filter")
         val regime = if (Cfg.truthy(rf["enabled"])) {
-            indexClose(REGIME_TICKER[Cfg.get(rf, "index", "KOSPI")] ?: "1001", warmup, end, "레짐 필터 기준지수 적재 실패(오버레이 미적용)")
+            indexClose(Rebalance.regimeIndexCode(rf), warmup, end, "레짐 필터 기준지수 적재 실패(오버레이 미적용)")
         } else {
             null
         }
@@ -236,11 +237,8 @@ class BacktestRunner(
     /** 1단계 공식 경로에 입력이 없는 팩터(pead: 공시 달력)는 가중치를 주면 즉시 거절한다. */
     private fun rejectUnsupportedFactors(selection: Map<String, Any?>) {
         if (Cfg.get(selection, "method", "momentum") != "score") return
-        val w = factorWeights(selection)
-        for (k in listOf("pead")) {
-            if ((w[k] ?: 0.0) > 0) {
-                throw BacktestInputError("$k 팩터는 1단계(공식 경로)에서 지원하지 않습니다: 입력 데이터(공시 달력)를 공식 출처에서 구할 수 없습니다. 가중치를 0 으로 두세요.")
-            }
+        Rebalance.unsupportedFactor(factorWeights(selection))?.let {
+            throw BacktestInputError("$it 팩터는 1단계(공식 경로)에서 지원하지 않습니다: 입력 데이터(공시 달력)를 공식 출처에서 구할 수 없습니다. 가중치를 0 으로 두세요.")
         }
     }
 
@@ -317,7 +315,6 @@ class BacktestRunner(
     }
 
     companion object {
-        private val REGIME_TICKER = mapOf("KOSPI" to "1001", "KOSDAQ" to "2001")
         private const val MAX_DIVIDEND_WARNINGS = 20
         private val BENCHMARK_TICKER = mapOf("KOSPI200" to "1028", "KOSPI" to "1001", "KOSDAQ" to "2001")
 

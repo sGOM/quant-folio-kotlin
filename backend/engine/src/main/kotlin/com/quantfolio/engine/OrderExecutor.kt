@@ -111,7 +111,8 @@ class OrderExecutor(
                         log.warn("판단 뒤 보유수량이 바뀌어 새 주문 보류 user={} strategy={} symbol={} 판단={} 장부={}", userId, strategyId, symbol, heldQty, ledger)
                         null
                     } else {
-                        orders.saveAndFlush(Order(userId, strategyId, symbol, side, BigDecimal(qty), price, "market", status = OrderStatus.pending, reason = reason, idempotencyKey = idempotencyKey, brokerAccountKey = accountKey))
+                        // 생성 시각도 주입 시계로 — 위 당일 검사·체결통보 매칭·정합의 주문일이 같은 시계를 본다.
+                        orders.saveAndFlush(Order(userId, strategyId, symbol, side, BigDecimal(qty), price, "market", status = OrderStatus.pending, reason = reason, idempotencyKey = idempotencyKey, createdAt = clock.instant(), brokerAccountKey = accountKey))
                     }
                 } ?: return null
             } catch (e: DataIntegrityViolationException) {
