@@ -84,13 +84,13 @@ class OrderExecutor(
                         return@execute null
                     }
                     val unknown = jdbc.queryForObject(
-                        "select count(*) from orders where user_id = :u and symbol = :s and closed_at is null and (status = 'pending' or (status in ('submitted', 'partial') and coalesce(trim(kis_order_id), '') = ''))",
+                        "select count(*) from orders where user_id = :u and symbol = :s and ${OrderSql.UNKNOWN}",
                         p, Int::class.java,
                     )!!
                     // 같은 포지션에 오늘 낸 주문이 아직 비종결이면 그 체결이 장부에 다 오지 않았다 — 그 장부로 판단한 주문을 막는다.
                     // 주문일(KST)로 한정: 장 마감으로 잔량이 소멸한 주문은 주문일이 지나고 근거가 있을 때만 종결(closed_at)되므로 비종결로 남을 수 있다.
                     val live = jdbc.queryForObject(
-                        "select count(*) from orders where user_id = :u and symbol = :s and strategy_id = :st and broker_account_key = :a and status in ('submitted', 'partial') and coalesce(trim(kis_order_id), '') <> '' and closed_at is null and created_at >= :day",
+                        "select count(*) from orders where user_id = :u and symbol = :s and strategy_id = :st and broker_account_key = :a and ${OrderSql.OPEN_WITH_ORDER_NO} and created_at >= :day",
                         p.addValue("a", accountKey)
                             .addValue("day", Timestamp.from(MarketClock.kstStart(MarketClock.todayKst(clock)))),
                         Int::class.java,

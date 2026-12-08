@@ -30,7 +30,7 @@ import java.time.LocalDate
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * 미체결(submitted/partial)·접수불명(주문번호 없는 pending/submitted/partial) 주문을 실제 체결로 정합(원본 `engine/reconcile.py`).
+ * 미체결(주문번호 있는 pending/submitted/partial)·접수불명(주문번호 없는 pending/submitted/partial) 주문을 실제 체결로 정합(원본 `engine/reconcile.py`).
  *
  * - 이미 기록된 체결(executions 합)을 빼고 **증분만** 기록 — 몇 번을 돌려도 중복 가산이 없다.
  * - 체결 소스: ① 체결조회 ② 주문일 주문 목록 ③ KIS 모의 잔고 — 매수는 미기록 체결 배정, 매도는 주문일이 지난 뒤 "잔고 == 장부 순보유" 판정만
@@ -67,9 +67,9 @@ class Reconciler(
     fun reconcileOpenOrders(userId: Int? = null): Map<String, Int> {
         val p = MapSqlParameterSource("grace", Timestamp.from(clock.instant().minus(Duration.ofSeconds(PENDING_GRACE_SECONDS)))).addValue("u", userId)
         val userFilter = if (userId != null) " and user_id = :u" else ""
-        val open = jdbc.queryForList("select id from orders where $OPEN_WITH_ORDER_NO$userFilter order by id", p, Int::class.java)
+        val open = jdbc.queryForList("select id from orders where ${OrderSql.OPEN_WITH_ORDER_NO}$userFilter order by id", p, Int::class.java)
         // OrderExecutor 가 새 주문을 막는 접수불명 집합과 같게 — 잔고로 일부 회수돼 partial 이 된 주문이 정합·알림 없이 신규 주문만 막는 상태가 되지 않게.
-        val stale = jdbc.queryForList("select id from orders where status in ('pending', 'submitted', 'partial') and coalesce(trim(kis_order_id), '') = '' and closed_at is null and created_at < :grace$userFilter order by id", p, Int::class.java)
+        val stale = jdbc.queryForList("select id from orders where ${OrderSql.UNKNOWN} and created_at < :grace$userFilter order by id", p, Int::class.java)
         val ids = LinkedHashSet<Int>().apply { addAll(open.filterNotNull()); addAll(stale.filterNotNull()) }
         // 대상에서 빠진(종결된) 주문을 지운다. 사용자 한정 호출은 다른 사용자 주문이 대상인지 모르므로 전체 pass 에서만.
         if (userId == null) nextCheck.keys.retainAll(ids)
@@ -92,13 +92,13 @@ class Reconciler(
 
     /**
      * 주문 하나만 지금 정합한다 — 실시간 체결통보(`FillNoticeApplier`)가 부른다. 대상은 [reconcileOpenOrders] 의 주문번호 있는 집합
-     * (submitted·partial, 주문번호 있음, 미종결)과 같고, 아니면(전량 기록·종결·접수불명) 증권사를 조회하지 않는다. 처리는 주기 정합과 같은 [ReconcilePass.processOne]:
+     * ([OrderSql.OPEN_WITH_ORDER_NO] — 주문번호 있는 미완료·미종결)과 같고, 아니면(전량 기록·종결·접수불명) 증권사를 조회하지 않는다. 처리는 주기 정합과 같은 [ReconcilePass.processOne]:
      * 증권사 누적을 락 밖에서 읽고 락 안에서 기기록 대비 증분만 기록하며, 락이 바쁘면 기다리지 않고 넘긴다(다음 주기 정합이 잡는다).
      */
     fun reconcileOrder(orderId: Int): Map<String, Int> {
         val pass = ReconcilePass()
         val open = jdbc.queryForObject(
-            "select count(*) from orders where id = :id and $OPEN_WITH_ORDER_NO",
+            "select count(*) from orders where id = :id and ${OrderSql.OPEN_WITH_ORDER_NO}",
             MapSqlParameterSource("id", orderId), Int::class.java,
         )!! > 0
         if (open) pass.processOne(orderId)
@@ -824,9 +824,6 @@ class Reconciler(
     ) { row, _ -> row.getString("symbol") to row.getBigDecimal("sold") }.toMap()
 
     private companion object {
-        /** 정합 open 술어(주문번호 있는 미완료·미종결) — 주기 정합과 체결통보 정합이 같은 대상을 보게 한 곳에 둔다. 실행기 unknown·live, 정합 stale 술어와는 다르다. */
-        const val OPEN_WITH_ORDER_NO = "status in ('submitted', 'partial') and kis_order_id is not null and kis_order_id <> '' and closed_at is null"
-
         const val PENDING_GRACE_SECONDS = 300L
         const val UNCONFIRMED_ALERT_DEDUP_HOURS = 6.0
 

@@ -475,6 +475,17 @@ class ReconcilerTest(
         assertEquals(0, broker.placed)
     }
 
+    /** 주문번호가 있으면 상태가 pending 이어도 접수된 주문이다 — 실행기가 막기만 하고 정합이 보지 않으면 그 종목이 영구 보류된다. */
+    @Test
+    fun pendingWithOrderNumberIsReconciledLikeSubmitted() {
+        val (uid, sid) = setup()
+        val o = order(uid, sid, "005930", 2, OrderStatus.pending, "ODNO-P")
+        broker.execution = { Fill(2, BigDecimal("1000"), true) }
+        reconciler.reconcileOpenOrders(uid)
+        assertEquals(2, recorded(o))
+        assertEquals(OrderStatus.filled, orders.findById(o.id!!).get().status)
+    }
+
     @Test
     fun submittedWithoutOrderNumberIsTreatedAsUnknown() {
         val (uid, sid) = setup()

@@ -118,7 +118,7 @@ class FillNoticeApplier(
         val recent = Timestamp.from(clock.instant().minusSeconds(RedisKeys.ORDER_LOCK_TTL_SECONDS))
         fun inFlight() = jdbc.queryForObject(
             """select count(*) from orders where user_id = :u and broker_account_key = :a and symbol = :s and side = :side
-               and status = 'pending' and coalesce(trim(kis_order_id), '') = '' and created_at >= :start and created_at < :end
+               and status = 'pending' and ${OrderSql.NO_ORDER_NO} and created_at >= :start and created_at < :end
                and created_at >= :recent""",
             p + ("recent" to recent), Int::class.java,
         )!! > 0
