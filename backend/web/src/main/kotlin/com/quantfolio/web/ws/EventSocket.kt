@@ -43,7 +43,10 @@ class EventSocket(
         override fun beforeHandshake(req: ServerHttpRequest, res: ServerHttpResponse, handler: WebSocketHandler, attrs: MutableMap<String, Any>): Boolean {
             val sid = req.headers["Cookie"].orEmpty().flatMap { it.split(";") }.map { it.trim() }
                 .firstOrNull { it.startsWith("$SESSION_COOKIE=") }?.substringAfter('=')
-            sessions.userId(sid)?.let { attrs[USER_ID] = it }
+            sessions.userId(sid)?.let {
+                attrs[USER_ID] = it
+                attrs[SESSION_ID] = sid!!
+            }
             return true
         }
 
@@ -58,7 +61,13 @@ class EventSocket(
         }
         val out = ConcurrentWebSocketSessionDecorator(session, 10_000, 1 shl 20)
         val topic = ChannelTopic(RedisKeys.engineEvents(userId))
+        val sid = session.attributes[SESSION_ID] as String
         val listener = MessageListener { message, _ ->
+            // 로그아웃·만료된 세션엔 더 보내지 않는다 — 프론트는 4401 로 재연결을 멈추고 로그인 화면에 간다
+            if (!sessions.isActive(sid, userId)) {
+                runCatching { out.close(CloseStatus(4401)) }
+                return@MessageListener
+            }
             val text = String(message.body)
             val valid = runCatching { json.readTree(text) }.isSuccess
             if (valid && out.isOpen) runCatching { out.sendMessage(TextMessage(text)) }.onFailure { log.warn("WS 중계 오류: {}", it.message) }
@@ -74,6 +83,7 @@ class EventSocket(
 
     private companion object {
         const val USER_ID = "user_id"
+        const val SESSION_ID = "session_id"
     }
 }
 

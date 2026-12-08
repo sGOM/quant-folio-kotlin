@@ -73,7 +73,11 @@ Flyway V4부터 포지션은 사용자·계좌·전략·종목별로 분리한�
 | 24 | `StrategyRunner.trySeed` | `engine/runner.py:70` `_on_load` → `_seed_series` | 과거 일봉을 기동 때 한 번만 읽는다. 러너는 몇 달 산다. | 기동 다음 날부터 그사이 일봉이 빠진 시계열(시드 + 오늘 현재가)로 신호 — 돌파·교차를 오인해 주문 **2026-12-08 Kotlin 수정**(사용자 지시): KST 날짜가 바뀌면 다시 시드하고, 그날 시드 전엔 신호 매매를 멈춘다(손절·익절은 유지) |
 | 25 | `EngineRuntime.startStrategy` | `engine/main.py:122-129` | 러너가 정지 요청 없이 끝나도(적재 실패·예외) 실행 목록에 남는다. | 다시 시작해도 "이미 실행 중"으로 무시, 알림 없음, 그 종목 시세 구독 유지 **2026-12-08 Kotlin 수정**(사용자 지시): 목록·활성 집합에서 빼고 critical `runner_exited` |
 | 26 | `EngineController.start`·`EngineRuntime` | `routes/engine.py:46` | web 이 시작 명령 때 상태를 live 로 바꾸고, 엔진이 거부해도(실전 게이트 차단·평가 실패, 러너 종료) 그대로 둔다. | 화면이 "실행 중"인데 매매하지 않는다 **2026-12-08 Kotlin 수정**(사용자 지시): 엔진이 그 경우 live 를 backtested 로 내린다(live 일 때만, 소유자가 아닌 사용자 전략은 그대로). 게이트 평가 실패에도 critical |
+| 27 | `TradingController.positions`(DB 대체) | `routes/trading.py:37` `_db_positions` | 증권사 잔고 조회 실패 시 포지션 행을 그대로 — 행은 전략별이라 같은 종목이 여러 줄. | 잔고 화면에 같은 종목 중복 **2026-12-08 Kotlin 수정**(사용자 지시): 종목별 합계·수량 가중 평단 |
+| 28 | `TradingController.orders` | `routes/trading.py:93` | `limit` 상한만 자르고 음수는 그대로 SQL 에 넣는다. | 500 **2026-12-08 Kotlin 수정**(사용자 지시): 0~200 으로 자른다 |
+| 29 | `EventSocket` | `routes/ws.py` | 인증은 연결 때 한 번. | 로그아웃·세션 만료 뒤에도 열린 연결로 이벤트를 계속 받는다 **2026-12-08 Kotlin 수정**(사용자 지시): 보내기 전 세션 확인(만료 연장 없이), 없으면 4401 로 닫는다 |
 | 30 | `EngineRuntime.syncFeeds` | `engine/main.py:154` `_sync_feeds` | 단일종목 전략이 없는(리밸런싱만 남은) 사용자를 건너뛴다. | 이전 종목의 시세 WS 구독이 남는다 **2026-12-08 Kotlin 수정**(사용자 지시): 그 사용자의 피드를 내린다 |
+| 31 | 프론트 `RequireAuth` | `frontend/components/RequireAuth.tsx` | 사용자 조회의 모든 실패(500·네트워크 포함)를 미인증으로 보고 로그인으로 보낸다. | 서버 장애가 로그아웃처럼 보인다 **2026-12-08 Kotlin 수정**(사용자 지시): 401 만 로그인으로, 그 밖은 그 화면에서 다시 시도 |
 
 ## KIS 실측에서 확인한 접속 문제 (2026-11-16)
 

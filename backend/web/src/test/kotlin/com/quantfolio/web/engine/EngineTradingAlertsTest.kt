@@ -203,6 +203,10 @@ class EngineTradingAlertsTest(
             jsonPath("$[0].created_at") { value("2026-10-01T00:02:00Z") }
             jsonPath("$[0].price") { value(null) }
         }
+        mvc.get("/api/trading/orders?limit=-1") { cookie(me.cookie) }.andExpect { // 음수는 SQL 오류 500 이 아니라 빈 목록
+            status { isOk() }
+            jsonPath("$.length()") { value(0) }
+        }
     }
 
     @Test

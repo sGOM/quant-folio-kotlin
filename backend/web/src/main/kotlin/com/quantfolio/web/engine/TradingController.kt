@@ -43,18 +43,19 @@ class TradingController(private val jdbc: NamedParameterJdbcTemplate, private va
         return balance.positionsNormalized().map { PositionOut(it.symbol, it.qty.toDouble(), it.avgPrice?.toDouble()) }
     }
 
+    /** 증권사 잔고처럼 종목당 한 줄 — 포지션은 전략별 행이라 합치고 평단은 수량 가중. */
     private fun dbPositions(user: User, accountKey: String): List<PositionOut> =
-        jdbc.query("select symbol, qty, avg_price from positions where user_id = :u and broker_account_key = :a and qty > 0",
-            mapOf("u" to user.id, "a" to accountKey)) { rs, _ ->
-            PositionOut(rs.getString(1), rs.getBigDecimal(2).toDouble(), rs.getBigDecimal(3).toDouble())
-        }
+        jdbc.query(
+            "select symbol, sum(qty), sum(qty * avg_price) / sum(qty) from positions where user_id = :u and broker_account_key = :a and qty > 0 group by symbol order by symbol",
+            mapOf("u" to user.id, "a" to accountKey),
+        ) { rs, _ -> PositionOut(rs.getString(1), rs.getBigDecimal(2).toDouble(), rs.getBigDecimal(3).toDouble()) }
 
-    /** 최근 주문(감사 로그) 최신순, limit 최대 200. */
+    /** 최근 주문(감사 로그) 최신순, limit 0~200(범위 밖은 끝값으로 — 음수는 SQL 오류였다). */
     @GetMapping("/orders")
     fun orders(@CurrentUser user: User, @RequestParam(defaultValue = "50") limit: Int): List<OrderOut> =
         jdbc.query(
             "select id, symbol, side, qty, price, status, reason, created_at from orders where user_id = :u order by created_at desc limit :n",
-            MapSqlParameterSource("u", user.id).addValue("n", minOf(limit, 200)),
+            MapSqlParameterSource("u", user.id).addValue("n", limit.coerceIn(0, 200)),
         ) { rs, _ ->
             OrderOut(
                 rs.getInt(1), rs.getString(2), rs.getString(3), rs.getBigDecimal(4).toDouble(), (rs.getObject(5) as BigDecimal?)?.toDouble(),

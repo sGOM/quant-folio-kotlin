@@ -36,6 +36,10 @@ class SessionStore(private val redis: StringRedisTemplate, private val props: Qu
         return userId
     }
 
+    /** 세션이 아직 이 사용자의 것인지 — [userId] 와 달리 만료를 늘리지 않는다(열린 WebSocket 이 세션을 영구히 살리지 않게). */
+    fun isActive(sid: String, userId: Int): Boolean =
+        userId == props.tradingOwnerUserId && redis.opsForValue().get(key(sid))?.toIntOrNull() == userId
+
     fun destroy(sid: String?) {
         if (!sid.isNullOrEmpty()) redis.delete(key(sid))
     }

@@ -38,6 +38,7 @@ class BrokerRoutesTest(
     @Autowired private val users: UserRepository,
     @Autowired private val sessions: SessionStore,
     @Autowired private val positions: PositionRepository,
+    @Autowired private val strategies: com.quantfolio.domain.strategy.StrategyRepository,
 ) {
     @MockitoBean lateinit var brokers: BrokerCredentials
     @MockitoSpyBean lateinit var props: QuantfolioProperties
@@ -102,6 +103,8 @@ class BrokerRoutesTest(
         positions.save(Position(u.id!!, null, "000660", BigDecimal("5"), BigDecimal("120000"), brokerAccountKey = account))
         positions.save(Position(u.id!!, null, "000660", BigDecimal("10"), BigDecimal("80000"), brokerAccountKey = "old-account"))
         positions.save(Position(u.id!!, null, "000660", BigDecimal("20"), BigDecimal("70000")))
+        val sid = strategies.save(com.quantfolio.domain.strategy.Strategy(u.id!!, "s", config = mapOf("type" to "rsi"))).id!!
+        positions.save(Position(u.id!!, sid, "000660", BigDecimal("15"), BigDecimal("100000"), brokerAccountKey = account)) // 같은 계좌·종목의 다른 전략 행
         val client = mock(BrokerClient::class.java)
         given(client.orderAccountKey).willReturn(account)
         given(brokers.forUser(anyUser())).willReturn(client)
@@ -115,8 +118,8 @@ class BrokerRoutesTest(
         mvc.get("/api/trading/positions") { cookie(c) }.andExpect {
             jsonPath("$.length()") { value(1) }
             jsonPath("$[0].symbol") { value("000660") }
-            jsonPath("$[0].qty") { value(5.0) }
-            jsonPath("$[0].avg_price") { value(120000.0) }
+            jsonPath("$[0].qty") { value(20.0) } // 증권사 잔고처럼 종목당 한 줄 — 전략별 행을 합친다
+            jsonPath("$[0].avg_price") { value(105000.0) } // 수량 가중 평단 (5×120000 + 15×100000) / 20
         }
     }
 }

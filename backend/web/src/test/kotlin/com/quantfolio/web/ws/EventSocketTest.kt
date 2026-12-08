@@ -87,4 +87,17 @@ class EventSocketTest(
             session.close()
         }
     }
+
+    @Test
+    fun loggedOutSessionStopsRelayingAndClosesWith4401() {
+        val u = user()
+        willReturn(u.id).given(props).tradingOwnerUserId
+        val sid = sessions.create(u.id!!)
+        val (_, rec) = connect(sid)
+        assertEquals("""{"type":"connected","user_id":${u.id}}""", rec.messages.poll(5, TimeUnit.SECONDS))
+        sessions.destroy(sid) // 로그아웃
+        redis.convertAndSend(RedisKeys.engineEvents(u.id!!), """{"type": "order", "symbol": "005930"}""")
+        assertEquals(4401, rec.closed.get(5, TimeUnit.SECONDS).code)
+        assertEquals(null, rec.messages.poll(100, TimeUnit.MILLISECONDS))
+    }
 }
