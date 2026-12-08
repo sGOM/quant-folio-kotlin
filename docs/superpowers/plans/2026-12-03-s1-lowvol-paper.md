@@ -67,7 +67,7 @@
 
 - [ ] **Step 1: 잔고 조회** — `kisProbe balance`(메모리 `kis-vts-probe` 방법, 읽기 전용). 예수금 ≥ 3,000만원이고 보유 0 인지. 아니면 멈추고 보고.
 - [ ] **Step 2: live 전략 확인** — `GET /api/strategies` 에서 status live 인 것이 없는지. 있으면 보고.
-- [ ] **Step 3: 사용자 확인 받기** — 질문에 넣을 것: 전략 id, 자본, 첫 매수 시점. `initial_fill_immediate` 는 스펙 기본(false)이면 첫 매수는 2027-01 첫 리밸런스, true 로 `PATCH` 하면 시작일 14:30. **추천: true**(기록이 한 달 일찍 시작, 설정의 다른 값은 그대로). 사용자 답대로.
+- [ ] **Step 3: 사용자 확인 받기** — 질문에 넣을 것: 전략 id, 자본, 첫 매수 시점. (실행 중 정정: `Rebalance.isRebalanceDue` 는 `last == null` 이면 다음 거래일 14:30 에 due 라 `initial_fill_immediate` false 여도 첫 매수가 바로 나간다 — PATCH 하지 않는다.)
 - [ ] **Step 4: `POST /api/engine/strategies/{id}/start`** → `{"status":"live"}`.
 - [ ] **Step 5: 첫 리밸런스 확인(해당 거래일 15:40 KST 이후)** — 그 전략 주문이 20건 안팎으로 생겼고 체결·포지션이 기록됐는지, critical 알림이 없는지(`GET /api/alerts`). 주문 0건이면 엔진 로그 `docker compose -p qf-paper logs engine --since 6h` 에서 이 전략 줄을 찾아 보고.
 
