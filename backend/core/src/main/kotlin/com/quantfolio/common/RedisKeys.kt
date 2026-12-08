@@ -72,13 +72,13 @@ object RedisKeys {
     const val RECONCILE_LOCK_TTL_SECONDS = 30L
     fun reconcileLock(orderId: Int): String = "$RECONCILE_LOCK_PREFIX$orderId"
 
-    /** OpenDART 재무 백필 단독 실행(주기 작업·수동 실행 겹침 방지 - 겹치면 일 한도를 같이 쓴다). 원본에 없는 새 키. TTL 은 예산 소진까지의 상한 추정(측정값 아님). */
+    /** OpenDART 재무 백필 단독 실행(주기 작업·수동 실행 겹침 방지 - 겹치면 일 한도를 같이 쓴다). 원본에 없는 새 키. [withRenewingLockOrElse] 로 연장. */
     const val DART_BACKFILL_LOCK = "lock:dart_backfill"
-    const val DART_BACKFILL_LOCK_TTL_SECONDS = 6 * 3600L
+    const val DART_BACKFILL_LOCK_TTL_SECONDS = 60L
 
-    /** 자사주 공시 수집(일일·과거 적재) 단독 실행. 원본에 없는 새 키. TTL 은 과거 적재 상한 추정(측정값 아님). */
+    /** 자사주 공시 수집(일일·과거 적재) 단독 실행. 원본에 없는 새 키. [withRenewingLockOrElse] 로 연장. */
     const val BUYBACK_COLLECT_LOCK = "lock:buyback_collect"
-    const val BUYBACK_COLLECT_LOCK_TTL_SECONDS = 3 * 3600L
+    const val BUYBACK_COLLECT_LOCK_TTL_SECONDS = 60L
 
     /** 워커 배치별 마지막 실행 시각(ISO instant) — 기동 시 놓친 배치 판정용. 원본에 없는 새 키. */
     fun workerLastRun(job: String): String = "worker:last_run:$job"
@@ -130,6 +130,50 @@ inline fun <T> StringRedisTemplate.withLockOrElse(key: String, ttl: Duration, bu
         execute(RELEASE_LOCK_SCRIPT, listOf(key), token)
     }
 }
+
+/**
+ * 오래 도는 배치용 [withLockOrElse]: 짧은 [ttl] 로 잡고 ttl/3 마다 연장한다. 프로세스가 `finally` 없이 죽어도
+ * (`docker stop` 은 기동 스레드를 중단하지 않고 JVM 을 끝낸다 — 2026-12-06 `lock:dart_backfill` 잔존) 늦어도 ttl 뒤 풀린다.
+ */
+inline fun <T> StringRedisTemplate.withRenewingLockOrElse(key: String, ttl: Duration, busy: () -> T, block: () -> T): T {
+    val token = UUID.randomUUID().toString()
+    if (opsForValue().setIfAbsent(key, token, ttl) != true) return busy()
+    val renewer = startLockRenewer(this, key, token, ttl)
+    try {
+        return block()
+    } finally {
+        renewer.interrupt()
+        execute(RELEASE_LOCK_SCRIPT, listOf(key), token)
+    }
+}
+
+/** 락이 내 토큰인 동안 ttl/3 마다 TTL 을 되돌린다. 남의 토큰이거나 사라졌으면 멈춘다. Redis 오류는 다음 주기에 다시 시도. */
+@PublishedApi
+internal fun startLockRenewer(redis: StringRedisTemplate, key: String, token: String, ttl: Duration): Thread =
+    Thread.ofVirtual().name("lock-renew:$key").start {
+        val log = org.slf4j.LoggerFactory.getLogger("com.quantfolio.common.LockRenewer")
+        try {
+            while (true) {
+                Thread.sleep(ttl.dividedBy(3))
+                try {
+                    if (redis.execute(RENEW_LOCK_SCRIPT, listOf(key), token, ttl.toMillis().toString()) != 1L) {
+                        log.warn("락 연장 중단 — 내 토큰이 아님(만료 뒤 다른 보유자?) key={}", key)
+                        return@start
+                    }
+                } catch (e: org.springframework.dao.DataAccessException) {
+                    log.warn("락 연장 실패 — 다음 주기에 재시도 key={}", key, e)
+                }
+            }
+        } catch (_: InterruptedException) {
+            // block 종료 — 해제는 호출자 finally 가 한다
+        }
+    }
+
+@PublishedApi
+internal val RENEW_LOCK_SCRIPT = DefaultRedisScript<Long>(
+    "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('pexpire', KEYS[1], ARGV[2]) else return 0 end",
+    Long::class.java,
+)
 
 /** 값이 내 토큰일 때만 삭제(GET+DEL 을 Redis 안에서 원자적으로). [withLockOrElse] 가 쓴다. */
 @PublishedApi

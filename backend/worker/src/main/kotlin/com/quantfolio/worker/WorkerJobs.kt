@@ -5,7 +5,7 @@ import com.quantfolio.backtest.FillQualityReport
 import com.quantfolio.backtest.SlippageCalibration
 import com.quantfolio.common.MarketClock
 import com.quantfolio.common.RedisKeys
-import com.quantfolio.common.withLockOrElse
+import com.quantfolio.common.withRenewingLockOrElse
 import com.quantfolio.domain.alert.AlertSeverity
 import com.quantfolio.event.buyback.BuybackCollector
 import com.quantfolio.event.buyback.BuybackJudge
@@ -80,7 +80,7 @@ class WorkerJobs(
      * 한도(020)·인증 오류면 즉시 멈춘다 - 다음 실행이 원장으로 이어받는다. 주기·수동이 겹치지 않게 Redis 락.
      */
     fun dartBackfill(fromYear: Int, callBudget: Int): Map<String, Any?> =
-        redis.withLockOrElse(RedisKeys.DART_BACKFILL_LOCK, Duration.ofSeconds(RedisKeys.DART_BACKFILL_LOCK_TTL_SECONDS), busy = {
+        redis.withRenewingLockOrElse(RedisKeys.DART_BACKFILL_LOCK, Duration.ofSeconds(RedisKeys.DART_BACKFILL_LOCK_TTL_SECONDS), busy = {
             log.info("OpenDART 백필 건너뜀 - 다른 실행이 진행 중")
             linkedMapOf<String, Any?>("busy" to true)
         }) {
@@ -102,7 +102,7 @@ class WorkerJobs(
      * (보류 사건은 엔진이 스스로 막는다). 과거 적재와 같은 락을 쓴다.
      */
     fun collectBuyback(): Map<String, Any?> =
-        redis.withLockOrElse(RedisKeys.BUYBACK_COLLECT_LOCK, Duration.ofSeconds(RedisKeys.BUYBACK_COLLECT_LOCK_TTL_SECONDS), busy = {
+        redis.withRenewingLockOrElse(RedisKeys.BUYBACK_COLLECT_LOCK, Duration.ofSeconds(RedisKeys.BUYBACK_COLLECT_LOCK_TTL_SECONDS), busy = {
             log.info("자사주 수집 건너뜀 - 다른 실행이 진행 중")
             linkedMapOf<String, Any?>("ok" to false, "busy" to true)
         }) {
@@ -146,7 +146,7 @@ class WorkerJobs(
 
     /** 자사주 공시 과거 적재(`quantfolio.buyback-backfill.from` 으로 [BuybackBackfillRunner] 가 부른다): from~어제, 이어서 판정. 예외는 전파. */
     fun backfillBuyback(from: LocalDate): Map<String, Any?> =
-        redis.withLockOrElse(RedisKeys.BUYBACK_COLLECT_LOCK, Duration.ofSeconds(RedisKeys.BUYBACK_COLLECT_LOCK_TTL_SECONDS), busy = {
+        redis.withRenewingLockOrElse(RedisKeys.BUYBACK_COLLECT_LOCK, Duration.ofSeconds(RedisKeys.BUYBACK_COLLECT_LOCK_TTL_SECONDS), busy = {
             log.info("자사주 과거 적재 건너뜀 - 다른 실행이 진행 중")
             linkedMapOf<String, Any?>("ok" to false, "busy" to true)
         }) {
