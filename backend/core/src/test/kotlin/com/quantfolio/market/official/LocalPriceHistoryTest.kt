@@ -64,4 +64,10 @@ class LocalPriceHistoryTest(
         ticks.upsert("L00003", listOf(bar(week[1])))
         assertEquals(3, history.load("L00003", week[0], week[2]).size)
     }
+
+    @Test
+    fun `load does not return the bar after end`() {
+        ticks.upsert("L00004", week.map { bar(it) })
+        assertEquals(week.subList(0, 3), history.load("L00004", week[0], week[2]).map { it.date })
+    }
 }
