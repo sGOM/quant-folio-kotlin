@@ -38,6 +38,14 @@ class LocalTradingDaysTest {
     }
 
     @Test
+    fun `knownTradingDays is null when any weekday is unknown, else excludes holidays`() {
+        val mon = LocalDate.of(2330, 3, 3); val tue = mon.plusDays(1); val wed = mon.plusDays(2)
+        ledger.trading(listOf(mon, wed)); ledger.holiday(listOf(tue))
+        assertEquals(listOf(mon, wed), days.knownTradingDays(mon, wed))
+        assertNull(days.knownTradingDays(mon, wed.plusDays(1))) // 목요일 기록 없음
+    }
+
+    @Test
     fun `lastTradingDayUpTo skips unknown and holiday days`() {
         val mon = LocalDate.of(2026, 10, 5)
         ledger.trading(listOf(mon)); ledger.holiday(listOf(mon.plusDays(1)))

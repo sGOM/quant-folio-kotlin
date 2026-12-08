@@ -6,7 +6,9 @@ import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 import tools.jackson.module.kotlin.convertValue
 import java.time.OffsetDateTime
+import org.xml.sax.SAXParseException
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 
 /** 뉴스 파싱 정답지(tools/oracle/gen_news.py → news.json) 대조. */
 class NewsFeedsOracleTest {
@@ -29,6 +31,14 @@ class NewsFeedsOracleTest {
             }
         }
         assertEquals(data.get("parsed").get("many").asInt(), NewsFeeds.parseFeed(data.get("many").asString()).size)
+    }
+
+    /** XXE 차단(worker.md) — DOCTYPE 이 있으면 내용과 무관하게 거부한다. */
+    @Test
+    fun doctypeIsRejected() {
+        val item = "<rss><channel><item><title>t</title><link>https://n/a</link></item></channel></rss>"
+        assertEquals(1, NewsFeeds.parseFeed(item).size)
+        assertFailsWith<SAXParseException> { NewsFeeds.parseFeed("<!DOCTYPE rss [<!ENTITY x \"v\">]>$item") }
     }
 
     @Test

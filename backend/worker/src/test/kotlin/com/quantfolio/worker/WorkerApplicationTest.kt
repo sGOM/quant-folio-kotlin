@@ -15,6 +15,7 @@ class WorkerApplicationTest(@Autowired private val env: Environment) {
     // 스케줄이 켜져 있다 — 컨텍스트가 1분 넘게 살면 따라잡기가 실제 외부 호출을 하므로 작업만 가짜로 바꾼다.
     @MockitoBean lateinit var jobs: WorkerJobs
     @MockitoBean lateinit var backup: DbBackup
+    @MockitoBean lateinit var review: MonthlyReview
 
     @Test
     fun loadsWithCoreConfig() {

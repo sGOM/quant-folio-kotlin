@@ -115,7 +115,8 @@ class StockDailyStore(private val jdbc: NamedParameterJdbcTemplate) {
         rs.getObject("trade_date", LocalDate::class.java) to StockDaily(
             symbol = rs.getString("symbol"), market = rs.getString("market"),
             open = rs.double("open"), high = rs.double("high"), low = rs.double("low"), close = rs.double("close"),
-            volume = rs.long("volume"), prevDiff = rs.double("prev_diff"), stockKind = rs.getString("stock_kind"),
+            volume = rs.long("volume"), tradingValue = rs.long("trading_value"), marketCap = rs.long("market_cap"),
+            prevDiff = rs.double("prev_diff"), stockKind = rs.getString("stock_kind"),
         )
     }
 
@@ -124,6 +125,12 @@ class StockDailyStore(private val jdbc: NamedParameterJdbcTemplate) {
         "SELECT DISTINCT market FROM stock_daily_snapshots WHERE stock_kind IS NOT NULL AND trade_date BETWEEN :from AND :to AND market IS NOT NULL",
         mapOf("from" to from, "to" to to),
     ) { rs, _ -> rs.getString(1) }.toSet()
+
+    /** [from, to] 안에 KOSDAQ 행이 하나라도 있는 날(KOSPI 만 적재되고 KOSDAQ 이 아직인 날을 가린다). */
+    fun kosdaqDates(from: LocalDate, to: LocalDate): Set<LocalDate> = jdbc.query(
+        "SELECT DISTINCT trade_date FROM stock_daily_snapshots WHERE market = 'KOSDAQ' AND trade_date BETWEEN :from AND :to",
+        mapOf("from" to from, "to" to to),
+    ) { rs, _ -> rs.getObject(1, LocalDate::class.java) }.toSet()
 
     /** 어느 종목이든 행이 있는 거래일(오름차순). */
     fun symbols(): List<String> = jdbc.query(

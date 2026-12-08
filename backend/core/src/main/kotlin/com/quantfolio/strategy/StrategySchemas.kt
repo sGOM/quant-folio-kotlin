@@ -122,7 +122,7 @@ object StrategySchemas {
         "UniverseRule",
         listOf(
             F("type", Lit(listOf("momentum")), "momentum"),
-            F("source", Lit(listOf("fixed", "KOSPI_MCAP")), "fixed"),
+            F("source", Lit(listOf("fixed", "KOSPI_MCAP", "KOSDAQ_BUYBACK")), "fixed"),
             F("lookback", IntT, 120, ge = 20, le = 480),
             F("pick", IntT, 20, ge = 1, le = 100),
             F("pool_size", IntT, null, nullable = true, ge = 1, le = 300),
@@ -243,6 +243,10 @@ object StrategySchemas {
         val drift = (c["drift_band_pct"] as Number).toDouble()
         val pit = rule != null && rule["source"] != "fixed"
         if (universe.isEmpty() && !pit) throw ValueError("universe 가 비어 있습니다(지수 소스가 아니면 종목 목록 필수).")
+        if (rule?.get("source") == "KOSDAQ_BUYBACK") {
+            // 이벤트 소스는 사건 종목 전부를 동일가중으로 산다 — 모멘텀 pick·top_n 과 맞지 않는다.
+            if (method != "all") throw ValueError("universe_rule.source='KOSDAQ_BUYBACK' 은 selection.method='all' 만 지원합니다.")
+        }
         if (method == "momentum" || method == "score") {
             if (rule != null) {
                 val pick = rule["pick"] as Int

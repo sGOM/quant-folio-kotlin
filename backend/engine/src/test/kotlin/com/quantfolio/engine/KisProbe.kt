@@ -490,6 +490,9 @@ internal class KisProbe(private val env: Map<String, String>, transport: BrokerH
             val rows = (data["output1"] as? List<*>)?.filterIsInstance<Map<String, Any?>>().orEmpty()
             say("    output1 행 수: ${rows.size}")
             rows.forEach { say("    보유: pdno=${field(it, "pdno")} hldg_qty=${field(it, "hldg_qty")} pchs_avg_pric=${field(it, "pchs_avg_pric")}") }
+            (data["output2"] as? List<*>)?.filterIsInstance<Map<String, Any?>>()?.forEach {
+                say("    예수금: dnca_tot_amt=${field(it, "dnca_tot_amt")} prvs_rcdl_excc_amt=${field(it, "prvs_rcdl_excc_amt")} tot_evlu_amt=${field(it, "tot_evlu_amt")}")
+            }
         }
         say()
         say("-- 우리 파서 결과: getBalance().positionsNormalized() --")

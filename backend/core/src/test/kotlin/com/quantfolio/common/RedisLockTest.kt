@@ -76,6 +76,28 @@ class RedisLockTest(@Autowired private val redis: StringRedisTemplate) {
         redis.delete(key)
     }
 
+    /** 연장형: TTL 보다 오래 도는 동안 락이 유지되고, 끝나면 해제된다. */
+    @Test
+    fun renewingLockOutlivesTtlWhileBlockRuns() {
+        val key = newKey()
+        redis.withRenewingLockOrElse(key, Duration.ofMillis(300), busy = { error("락을 잡아야 한다") }) {
+            Thread.sleep(900) // TTL 의 3배
+            assertTrue(redis.hasKey(key) == true, "연장되지 않으면 이미 만료됐어야 한다")
+        }
+        assertFalse(redis.hasKey(key) == true)
+    }
+
+    /** 연장형: 보유 프로세스가 finally 없이 죽은 것 = 연장 스레드 없이 토큰만 남은 상태 → TTL 뒤 풀린다. */
+    @Test
+    fun renewingLockStopsRenewingWhenTokenIsNotMine() {
+        val key = newKey()
+        redis.withRenewingLockOrElse(key, Duration.ofMillis(300), busy = { error("락을 잡아야 한다") }) {
+            redis.opsForValue().set(key, "holder-B", Duration.ofMillis(300)) // 남의 토큰 — 연장하면 안 된다
+            awaitExpired(key)
+        }
+        assertFalse(redis.hasKey(key) == true)
+    }
+
     @Test
     fun doesNotDeleteLockTakenByAnotherHolderAfterExpiry() {
         val key = newKey()

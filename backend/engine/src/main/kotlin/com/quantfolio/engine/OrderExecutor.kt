@@ -55,7 +55,7 @@ class OrderExecutor(
     /** [heldQty] 는 이 주문을 판단할 때 읽은 이 전략·종목의 보유수량(포지션 없으면 0). */
     fun execute(
         broker: BrokerClient, userId: Int, strategyId: Int, symbol: String, side: String, qty: Int, price: BigDecimal,
-        idempotencyKey: String, heldQty: BigDecimal, reason: String? = null,
+        idempotencyKey: String, heldQty: BigDecimal, reason: String,
     ): Order? {
         if (!brokers.isOwner(userId)) {
             log.warn("지정된 거래 소유자가 아니어서 주문 차단 user={} strategy={}", userId, strategyId)

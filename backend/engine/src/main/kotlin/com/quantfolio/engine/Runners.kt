@@ -12,6 +12,7 @@ import com.quantfolio.domain.strategy.StrategyRepository
 import com.quantfolio.domain.trading.Position
 import com.quantfolio.domain.trading.PositionRepository
 import com.quantfolio.domain.user.UserRepository
+import com.quantfolio.event.buyback.BuybackUniverse
 import com.quantfolio.market.MarketCalendar
 import com.quantfolio.market.official.LocalTradingDays
 import com.quantfolio.market.official.MarketDataNotLoaded
@@ -75,6 +76,7 @@ data class RunnerContext(
     val positions: PositionRepository,
     val mcap: McapUniverse,
     val days: LocalTradingDays,
+    val buyback: BuybackUniverse,
     // 미실측 - KRX Open API 공개 시각은 Task 1 실측으로 확정한다. 이 시각(KST) 전에는 직전 거래일(T-1) 미적재를 경보 없이 기다린다.
     @Value("\${quantfolio.engine.dataReadyBy:10:30}") val dataReadyBy: String,
 ) {
@@ -233,7 +235,7 @@ abstract class BaseRunner(val strategyId: Int, protected val ctx: RunnerContext)
      * 주문: 실전 게이트(prod 만) → 정지/CB 게이트 → 실행기(멱등 키 = 전략·종목·방향·신호봉).
      * [heldQty] 는 수량·방향을 정할 때 읽은 이 전략·종목의 보유수량 — 예약 시점 장부와 다르면 실행기가 보류한다.
      */
-    protected fun place(symbol: String, side: String, qty: Int, price: BigDecimal, barTs: String, reason: String?, heldQty: BigDecimal) {
+    protected fun place(symbol: String, side: String, qty: Int, price: BigDecimal, barTs: String, reason: String, heldQty: BigDecimal) {
         if (tickAborted(symbol, side, qty)) return
         if (!paperTrading) {
             val gate = ctx.liveGate.evaluate(userId!!, strategyId, BigDecimal(qty) * price, paper = false)

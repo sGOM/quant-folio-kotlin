@@ -80,6 +80,7 @@ class RunnersTest(
     @MockitoBean lateinit var coverage: com.quantfolio.market.ohlcv.LocalOhlcvCoverage
     @MockitoBean lateinit var sectorMaps: com.quantfolio.market.official.LocalSectorMap
     @MockitoBean lateinit var mcap: McapUniverse
+    @MockitoBean lateinit var buyback: com.quantfolio.event.buyback.BuybackUniverse
     @MockitoBean lateinit var dart: com.quantfolio.market.dart.DartFinancials
 
     /** 종목별 고정 시세, 주문은 즉시 전량 체결. */
@@ -367,6 +368,62 @@ class RunnersTest(
 
     private fun mcapCfg(fixed: List<String>, extra: Map<String, Any?> = emptyMap()) =
         rebalCfg(fixed, mapOf("selection" to mapOf("method" to "all", "universe_rule" to mapOf("source" to "KOSPI_MCAP", "pick" to 2))) + extra)
+
+    /** 이벤트 소스는 type=momentum·lookback·pick 이 있어도 좁히지 않고 사건 종목 전부를 동일가중(+max_position_pct 캡)으로 산다. */
+    private fun buybackQtys(members: List<String>): Map<String, Int> {
+        members.forEach { seed(it, 30) { i -> 1000.0 + i } }
+        given(buyback.members(anyDate())).willReturn(members)
+        val rule = mapOf("source" to "KOSDAQ_BUYBACK", "type" to "momentum", "lookback" to 20, "pick" to 2)
+        val (_, sid) = strategy(rebalCfg(listOf(sym()), mapOf("selection" to mapOf("method" to "all", "universe_rule" to rule), "risk_layer" to mapOf("max_position_pct" to 0.10))))
+        rebal(sid).tickOnce()
+        return ordersOf(sid).associate { it.symbol to it.qty.toInt() }
+    }
+
+    @Test
+    fun buybackSourceIgnoresMomentumType() {
+        val thirty = (1..30).map { sym() }
+        // 1/30 * 1,000,000 / 1,000원 = 33.3 -> 33주 (캡 0.10 보다 작아 그대로)
+        assertEquals(thirty.associateWith { 33 }, buybackQtys(thirty))
+        val five = (1..5).map { sym() }
+        // 1/5 = 0.20 -> 캡 0.10 -> 100주, 합 0.5
+        assertEquals(five.associateWith { 100 }, buybackQtys(five))
+    }
+
+    @Test
+    fun `buyback universe gap stops without orders and alerts critical`() {
+        given(buyback.members(anyDate())).willThrow(MarketDataNotLoaded("buyback_collect", "KOSDAQ_BUYBACK"))
+        val rule = mapOf("source" to "KOSDAQ_BUYBACK")
+        val (_, sid) = strategy(rebalCfg(listOf(sym()), mapOf("selection" to mapOf("method" to "all", "universe_rule" to rule))))
+        rebal(sid).tickOnce()
+        assertTrue(ordersOf(sid).isEmpty())
+        assertEquals(1, alerts.findAll().count { it.code == "market_data_not_loaded" && it.strategyId == sid && it.severity == AlertSeverity.critical })
+    }
+
+    private fun buybackCfg() = rebalCfg(listOf(sym()), mapOf("selection" to mapOf("method" to "all", "universe_rule" to mapOf("source" to "KOSDAQ_BUYBACK"))))
+
+    @Test
+    fun `buyback empty universe is confirmed all cash and sells holdings`() {
+        given(buyback.members(anyDate())).willReturn(emptyList())
+        val (uid, sid) = strategy(buybackCfg())
+        val held = listOf(sym(), sym())
+        held.forEach {
+            broker.quotes[it] = BigDecimal("1000")
+            positions.save(Position(uid, sid, it, BigDecimal("10"), BigDecimal("900"), brokerAccountKey = TEST_KIS_ACCOUNT_KEY))
+        }
+        rebal(sid).tickOnce()
+        assertEquals(held.toSet(), ordersOf(sid).filter { it.side == "sell" }.map { it.symbol }.toSet())
+        assertTrue(alerts.findAll().none { it.code == "factor_outage" && it.strategyId == sid })
+    }
+
+    @Test
+    fun `buyback non-empty universe with no price data still skips with factor outage`() {
+        given(buyback.members(anyDate())).willReturn(listOf(sym())) // 시세 없음 -> 목표 비어 있음
+        val (uid, sid) = strategy(buybackCfg())
+        positions.save(Position(uid, sid, sym(), BigDecimal("10"), BigDecimal("900"), brokerAccountKey = TEST_KIS_ACCOUNT_KEY))
+        rebal(sid).tickOnce()
+        assertTrue(ordersOf(sid).isEmpty())
+        assertEquals(1, alerts.findAll().count { it.code == "factor_outage" && it.strategyId == sid })
+    }
 
     @Test
     fun `KOSPI_MCAP universe resolves from local`() {

@@ -98,6 +98,18 @@ class DividendIngestTest(@Autowired private val store: DividendStore) {
     }
 
     @Test
+    fun `zero usable dividends is a schema error and never confirms the ingest`() {
+        // 0행 확정 금지 — 굳으면 Valuation 이 전 종목 배당을 결측이 아니라 0 으로 낸다
+        serve(mapOf(1 to page(emptyList(), 0, 1)))
+        assertThrows<SourceSchemaError> { DividendIngest(api(), store, ledger).run() }
+        assertNull(ledger.get("datagokr", "dividends_full"))
+        val a = newSymbol()
+        serve(mapOf(1 to page(listOf(item(a, "20251231", "0"), item(a, "20241231", "500", rcd = "01")), 2, 1)))
+        assertThrows<SourceSchemaError> { DividendIngest(api(), store, ledger).run() }      // 받았지만 쓸 행이 0
+        assertNull(ledger.get("datagokr", "dividends_full"))
+    }
+
+    @Test
     fun `duplicate record dates keep the last value and count the disagreement`() {
         val a = newSymbol()
         serve(

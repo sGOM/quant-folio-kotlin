@@ -212,7 +212,7 @@ class StrategyRunner(strategyId: Int, ctx: RunnerContext) : BaseRunner(strategyI
         "${cfg["type"] ?: "전략"} ${if (side == "buy") "매수" else "매도"} 신호"
     }
 
-    private fun doSell(price: BigDecimal, barTs: String, reason: String?, held: BigDecimal) {
+    private fun doSell(price: BigDecimal, barTs: String, reason: String, held: BigDecimal) {
         val d = ctx.risk.evaluateSell(userId!!, symbol, strategyId, accountKey)
         if (!d.approved) return
         place(symbol, "sell", d.qty, price, barTs, reason, heldQty = held)
