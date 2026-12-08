@@ -809,6 +809,33 @@ class RunnersTest(
         assertEquals(2, gapAlerts(sid).size)
     }
 
+    /** 시각을 옮길 수 있는 시계 — 러너 하나가 날짜를 넘겨 사는 경우. */
+    private class MovableClock(var now: java.time.Instant) : java.time.Clock() {
+        override fun getZone(): java.time.ZoneId = ZoneOffset.UTC
+        override fun withZone(zone: java.time.ZoneId?) = this
+        override fun instant() = now
+    }
+
+    @Test
+    fun `strategy reseeds history when the KST day changes`() {
+        val code = sym()
+        val d0 = today
+        val days = generateSequence(d0.minusDays(1)) { it.minusDays(1) }.take(10).toList().reversed()
+        ticks.upsert(code, days.map { Bar(it.atStartOfDay().toInstant(ZoneOffset.UTC), 900.0, 900.0, 900.0, 900.0, 10) })
+        val (_, sid) = strategy(entryCfg(code))
+        redis.opsForValue().set(RedisKeys.price(code), "900")
+        val clock = MovableClock(ZonedDateTime.of(d0, java.time.LocalTime.of(10, 31), MarketClock.KST).toInstant())
+        val r = StrategyRunner(sid, ctx.copy(clock = clock)).also { assertTrue(it.load()) }
+        r.tickOnce()
+        assertTrue(ordersOf(sid).isEmpty())
+        // d0 장 마감 종가 1100 이 적재되고 다음 날이 됐다 — 전날 봉이 이미 1000 위라 진입 "돌파"가 아니다
+        ticks.upsert(code, listOf(Bar(d0.atStartOfDay().toInstant(ZoneOffset.UTC), 1100.0, 1100.0, 1100.0, 1100.0, 10)))
+        redis.opsForValue().set(RedisKeys.price(code), "1100")
+        clock.now = ZonedDateTime.of(d0.plusDays(1), java.time.LocalTime.of(10, 31), MarketClock.KST).toInstant()
+        r.tickOnce()
+        assertTrue(ordersOf(sid).isEmpty(), "기동 날의 시드에 머물면 d0 봉이 빠져 900 → 1100 돌파로 오인해 매수한다")
+    }
+
     @Test
     fun `strategy waits quietly for previous day before ready time only`() {
         val code = sym()

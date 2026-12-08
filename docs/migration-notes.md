@@ -70,6 +70,7 @@ Flyway V4부터 포지션은 사용자·계좌·전략·종목별로 분리한�
 | 21 | `RebalanceRunner.sectors` | `rebalance_runner.py:630` `_get_sector_map` | 업종 매핑을 러너 수명 동안 한 번 읽어 캐시한다. | 몇 달 도는 전략이 업종 재분류를 못 보고 낡은 분류로 섹터 캡 적용 **2026-12-08 Kotlin 수정**(사용자 지시): 계획마다 다시 읽는다 |
 | 22 | `RiskManager.limit`·`checkDailyLoss` | `risk.py:274` `_get_limit` 등 | `risk_limits` 에 UNIQUE 가 없는데 같은 범위 행 사이 순서를 정하지 않고 첫 행을 쓴다. | 중복 행이 있으면 적용 한도가 조회마다 달라질 수 있다 **2026-12-08 Kotlin 수정**(사용자 지시): 같은 범위에선 id 가 작은 행 |
 | 23 | `Fills.record`(매도, 포지션 없음) | `fills.py:63` | 포지션 행이 없는 매도 체결은 체결만 기록하고 경고가 없다(보유 초과 매도는 경고). | 정합 경쟁·이중 체결이 조용히 지나간다 **2026-12-08 Kotlin 수정**(사용자 지시): 같은 `oversell_clamped` warning |
+| 24 | `StrategyRunner.trySeed` | `engine/runner.py:70` `_on_load` → `_seed_series` | 과거 일봉을 기동 때 한 번만 읽는다. 러너는 몇 달 산다. | 기동 다음 날부터 그사이 일봉이 빠진 시계열(시드 + 오늘 현재가)로 신호 — 돌파·교차를 오인해 주문 **2026-12-08 Kotlin 수정**(사용자 지시): KST 날짜가 바뀌면 다시 시드하고, 그날 시드 전엔 신호 매매를 멈춘다(손절·익절은 유지) |
 
 ## KIS 실측에서 확인한 접속 문제 (2026-11-16)
 
@@ -133,7 +134,7 @@ Flyway V4부터 포지션은 사용자·계좌·전략·종목별로 분리한�
 - 업종 체계: KRX 업종명 대신 KIS 종목마스터 중분류(`sector_map_snapshots` 를 KIS 마스터가 채움). 섹터 캡 결과가 원본과 다를 수 있다. 값 형식이 `KOSPI:0013` 과 옛 KRX 업종명이 날짜별로 섞여 있다.
 - 유니버스 `KOSPI_MCAP`: 직전 거래일 이하 최신 시총 상위 N 보통주(종목별 최신 `stock_kind`). 구성종목 조회(MDC) 대신이며 `pick` 기본값을 따른다. 보통주 여부를 아는 종목이 하나도 없으면 `MarketDataNotLoaded("stock_kind")`.
 - 거래정지일 봉: KRX 는 시·고·저가 0, 종가 기준가로 준다. 거래량 0·시고저 ≤ 0 이면 o=h=l=종가로 저장한다(`AdjustedBars.flatIfHalted`, 봉은 버리지 않음). 원본 네이버 봉과 다를 수 있다.
-- 라이브 엔진 fail-closed(규칙 정본 `.claude/rules/trading-safety.md`): 원본은 데이터가 비면 원격으로 받거나 `config.universe` 로 폴백해 매매를 계속했다. 지금은 주문 없이 멈추고 critical 을 보낸다. 원본과 다른 점이 더 있다: 엔진 점수에도 커버리지 관문, `StrategyRunner` 시드는 기동 1회가 아니라 성공할 때까지 틱마다, 리스크오프 청산 대상은 후보풀 보유가 아니라 전체 보유.
+- 라이브 엔진 fail-closed(규칙 정본 `.claude/rules/trading-safety.md`): 원본은 데이터가 비면 원격으로 받거나 `config.universe` 로 폴백해 매매를 계속했다. 지금은 주문 없이 멈추고 critical 을 보낸다. 원본과 다른 점이 더 있다: 엔진 점수에도 커버리지 관문, `StrategyRunner` 시드는 기동 1회가 아니라 KST 날짜마다, 그날 성공할 때까지 틱마다(#24), 리스크오프 청산 대상은 후보풀 보유가 아니라 전체 보유.
 - 응답 `factor_warnings` 키 제거: 원본은 커버리지 낮음을 경고로 남기고 진행했다. 지금은 팩터 커버리지 < 50% 면 실패한다(value/quality 는 점수에 쓰는 컬럼 기준, 빈 유니버스는 별도 실패).
 - 1단계 거부: `pead` 가중치(공시 달력이 원격 전용; flow 는 2단계에서 삭제)는 백테스트 422(`BacktestInputError`), 엔진은 `MarketDataNotLoaded("unsupported_in_phase1")` → 정지+critical. 문자열 팩터 가중치는 422(원본도 `ClassCastException` 으로 실패했다).
 - `PanicService` UI: 시장별로 격리해 한 시장이 비면 그 시장만 `unavailable`(전체 503 아님). 백테스트의 패닉 시계열은 로컬 전용이며 priceChange 에서 기간 중 상폐 종목은 MDC 처럼 close 0·-100%·거래량 0 으로 보강한다. UI 의 `newLowRatio` 는 여전히 null.
