@@ -12,7 +12,11 @@ object Containers {
     val postgres: PostgreSQLContainer by lazy {
         PostgreSQLContainer(
             DockerImageName.parse("timescale/timescaledb:2.28.0-pg16").asCompatibleSubstituteFor("postgres"),
-        ).apply { start() }
+        )
+            // 이미지의 timescaledb-tune 이 max_connections 를 75 로 잡는다(2026-12-08 실측). 캐시된 Spring 컨텍스트마다
+            // Hikari 풀 10 을 쥐어 web 테스트(컨텍스트 ~14)가 순서에 따라 "too many clients" 로 깨졌다.
+            .withCommand("postgres", "-c", "fsync=off", "-c", "max_connections=300") // fsync=off 는 PostgreSQLContainer 기본 명령을 유지
+            .apply { start() }
     }
 
     val redis: GenericContainer<*> by lazy {
