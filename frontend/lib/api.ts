@@ -856,6 +856,7 @@ export interface Position {
 /** 엔진 실시간 알림(WS "alert" 이벤트)의 사유 코드. */
 export type AlertCode =
   | "runner_failures"
+  | "runner_exited"
   | "pit_fallback"
   | "mdd_kill"
   | "factor_outage"

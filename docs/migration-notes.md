@@ -71,6 +71,9 @@ Flyway V4부터 포지션은 사용자·계좌·전략·종목별로 분리한�
 | 22 | `RiskManager.limit`·`checkDailyLoss` | `risk.py:274` `_get_limit` 등 | `risk_limits` 에 UNIQUE 가 없는데 같은 범위 행 사이 순서를 정하지 않고 첫 행을 쓴다. | 중복 행이 있으면 적용 한도가 조회마다 달라질 수 있다 **2026-12-08 Kotlin 수정**(사용자 지시): 같은 범위에선 id 가 작은 행 |
 | 23 | `Fills.record`(매도, 포지션 없음) | `fills.py:63` | 포지션 행이 없는 매도 체결은 체결만 기록하고 경고가 없다(보유 초과 매도는 경고). | 정합 경쟁·이중 체결이 조용히 지나간다 **2026-12-08 Kotlin 수정**(사용자 지시): 같은 `oversell_clamped` warning |
 | 24 | `StrategyRunner.trySeed` | `engine/runner.py:70` `_on_load` → `_seed_series` | 과거 일봉을 기동 때 한 번만 읽는다. 러너는 몇 달 산다. | 기동 다음 날부터 그사이 일봉이 빠진 시계열(시드 + 오늘 현재가)로 신호 — 돌파·교차를 오인해 주문 **2026-12-08 Kotlin 수정**(사용자 지시): KST 날짜가 바뀌면 다시 시드하고, 그날 시드 전엔 신호 매매를 멈춘다(손절·익절은 유지) |
+| 25 | `EngineRuntime.startStrategy` | `engine/main.py:122-129` | 러너가 정지 요청 없이 끝나도(적재 실패·예외) 실행 목록에 남는다. | 다시 시작해도 "이미 실행 중"으로 무시, 알림 없음, 그 종목 시세 구독 유지 **2026-12-08 Kotlin 수정**(사용자 지시): 목록·활성 집합에서 빼고 critical `runner_exited` |
+| 26 | `EngineController.start`·`EngineRuntime` | `routes/engine.py:46` | web 이 시작 명령 때 상태를 live 로 바꾸고, 엔진이 거부해도(실전 게이트 차단·평가 실패, 러너 종료) 그대로 둔다. | 화면이 "실행 중"인데 매매하지 않는다 **2026-12-08 Kotlin 수정**(사용자 지시): 엔진이 그 경우 live 를 backtested 로 내린다(live 일 때만, 소유자가 아닌 사용자 전략은 그대로). 게이트 평가 실패에도 critical |
+| 30 | `EngineRuntime.syncFeeds` | `engine/main.py:154` `_sync_feeds` | 단일종목 전략이 없는(리밸런싱만 남은) 사용자를 건너뛴다. | 이전 종목의 시세 WS 구독이 남는다 **2026-12-08 Kotlin 수정**(사용자 지시): 그 사용자의 피드를 내린다 |
 
 ## KIS 실측에서 확인한 접속 문제 (2026-11-16)
 

@@ -136,6 +136,8 @@ function MonitorContent() {
     if (type === "alert") {
       // 러너 실패·MDD 킬 등은 헬스 위젯을 즉시 갱신(30초 폴링을 기다리지 않음).
       qc.invalidateQueries({ queryKey: ["strategies-health"] });
+      // 엔진이 기동을 거부하거나 러너를 잃으면 전략을 live 에서 내린다 — ON/OFF 표시도 바로 맞춘다.
+      qc.invalidateQueries({ queryKey: ["strategies"] });
       return;
     }
     if (TRADE_EVENTS.has(type)) {

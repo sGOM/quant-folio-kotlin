@@ -30,6 +30,7 @@ const PAGE_SIZE = 50;
 /** 코드 → 사람이 읽을 라벨. */
 const CODE_LABEL: Record<string, string> = {
   runner_failures: "러너 연속 실패",
+  runner_exited: "러너 종료(매매 안 함)",
   mdd_kill: "MDD 킬스위치",
   pit_fallback: "PIT 유니버스 폴백",
   factor_outage: "팩터 조회 장애",
