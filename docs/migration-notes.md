@@ -65,6 +65,11 @@ Flyway V4부터 포지션은 사용자·계좌·전략·종목별로 분리한�
 | 16 | `RebalanceRunner.holdings`·`RiskManager` 일손익·`LiveGate` 일일 상한 | `rebalance_runner.py:1027`·`risk.py:203`·`live_gate.py:145` | ① 청산 대상이 현재 후보 유니버스 안 보유분만. ② 실현손익이 매도대금 − 수수료(원가 미차감). ③ 일일 상한이 체결 합계만 보고 미체결 주문 명목을 안 더한다. | 유니버스 이탈 종목 미청산(MDD 킬스위치 포함) / 손실 매도가 이익으로 집계돼 손실 한도 미발동 / 상한 초과 체결 **2026-11-26 Kotlin 에서 셋 다 수정**(원본 은퇴 뒤 사용자 지시): ① 정기 리밸런싱도 이 전략·계좌 보유 전체를 본다(리스크오프는 이전부터) ② 실현손익 = (체결가 − 매도 시점 평단) × 포지션 반영 수량 − 수수료, 평단은 체결 이력 재생 — 매수대금은 더 이상 손실이 아니다 ③ 일일 사용액에 당일 미완료 주문의 미체결 잔량 × 주문가를 더한다 |
 | 17 | `Signals.minPeriods`(sma/ema_crossover) | `signals.py:712` | `ema_crossover` 의 slow 기본값을 신호 계산(26)과 달리 20 으로 본다. | slow 미지정 ema 전략의 최소 봉 수(시드 길이·데이터 충분성)가 6봉 짧게 잡힌다 **2026-11-26 Kotlin 수정**: 타입별 기본값(`DEFAULTS`)을 읽어 ema 는 26. 정답지 `ema` 사례만 기대값을 26 으로 둔다 |
 | 18 | `AlertPublisher.publishEvent` | `engine/alerts.py`·`fills.publish_event` | DB 적재 실패만 삼키고, Redis 발행 실패는 감싸지 않아 `publish` 호출자(주문 정합 등)로 예외가 전파된다. 보존(2026-11-17 리뷰에서 확인). | 알림 발행 실패가 호출한 작업을 중단시킬 수 있다 **2026-11-26 Kotlin 수정**: `publishEvent` 가 발행 실패를 로그로 삼킨다(주문 접수 직후·체결 기록에서도 부른다). 알림함(DB) 적재는 그대로 |
+| 19 | `StrategiesController.delete` | `routes/strategies.py:391` | 삭제 거부 조건이 가동 중·엔진 활성·미청산 포지션뿐이고 미종결 주문(pending·submitted·partial, `closed_at` 없음)을 안 본다. 정지는 주문을 취소하지 않는다. | 삭제(`orders.strategy_id` SET NULL) 뒤 그 주문이 체결되면 전략 없는 포지션 — 막으려던 "유령 포지션" **2026-12-08 Kotlin 수정**(사용자 지시): 409 `체결 확인이 끝나지 않은 주문이 있어 삭제할 수 없습니다. …` |
+| 20 | `StrategiesController.update` | `schemas/strategy.py:915` `StrategyUpdate` | 생성과 달리 이름·설명 길이 검증이 없다. | 빈 이름 저장, 255자 초과 이름은 DB 오류 500 **2026-12-08 Kotlin 수정**(사용자 지시): 생성과 같은 제한, 위반은 422 |
+| 21 | `RebalanceRunner.sectors` | `rebalance_runner.py:630` `_get_sector_map` | 업종 매핑을 러너 수명 동안 한 번 읽어 캐시한다. | 몇 달 도는 전략이 업종 재분류를 못 보고 낡은 분류로 섹터 캡 적용 **2026-12-08 Kotlin 수정**(사용자 지시): 계획마다 다시 읽는다 |
+| 22 | `RiskManager.limit`·`checkDailyLoss` | `risk.py:274` `_get_limit` 등 | `risk_limits` 에 UNIQUE 가 없는데 같은 범위 행 사이 순서를 정하지 않고 첫 행을 쓴다. | 중복 행이 있으면 적용 한도가 조회마다 달라질 수 있다 **2026-12-08 Kotlin 수정**(사용자 지시): 같은 범위에선 id 가 작은 행 |
+| 23 | `Fills.record`(매도, 포지션 없음) | `fills.py:63` | 포지션 행이 없는 매도 체결은 체결만 기록하고 경고가 없다(보유 초과 매도는 경고). | 정합 경쟁·이중 체결이 조용히 지나간다 **2026-12-08 Kotlin 수정**(사용자 지시): 같은 `oversell_clamped` warning |
 
 ## KIS 실측에서 확인한 접속 문제 (2026-11-16)
 

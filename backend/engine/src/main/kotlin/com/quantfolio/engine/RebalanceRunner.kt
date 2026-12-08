@@ -46,7 +46,6 @@ class RebalanceRunner(strategyId: Int, ctx: RunnerContext, override val tickTime
     private var panicAlerted = false
     private var regimeGapAlerted = false // 경로별 에피소드 플래그 — 각자 자기 경로가 정상 반환하면 초기화
     private var planGapAlerted = false
-    private var sectorMap: Map<String, String>? = null
 
     private val selection get() = Cfg.map(cfg, "selection")
 
@@ -315,10 +314,10 @@ class RebalanceRunner(strategyId: Int, ctx: RunnerContext, override val tickTime
         Cfg.int(Cfg.get(selection, "resid_mom_skip", 1)), Cfg.int(Cfg.get(selection, "pead_lookback_q", 8)), requireCoverage = true,
     )
 
+    /** 계획마다 다시 읽는다 — 러너는 몇 달 살아 있어 한 번 읽어 두면 업종 재분류를 못 본다. */
     private fun sectors(): Map<String, String> {
-        sectorMap?.takeIf { it.isNotEmpty() }?.let { return it }
         val smap = ctx.market.sectorMap(MarketClock.todayKst(ctx.clock)) // 로컬 스냅샷이 없으면 MarketDataNotLoaded — 캡을 조용히 빼지 않고 리밸런싱을 멈춘다
-        if (smap.isNotEmpty()) sectorMap = smap else log.warn("전략 {} 섹터 한도 설정됨이나 업종 매핑 미확보 — 섹터 캡 미적용.", strategyId)
+        if (smap.isEmpty()) log.warn("전략 {} 섹터 한도 설정됨이나 업종 매핑 미확보 — 섹터 캡 미적용.", strategyId)
         return smap
     }
 

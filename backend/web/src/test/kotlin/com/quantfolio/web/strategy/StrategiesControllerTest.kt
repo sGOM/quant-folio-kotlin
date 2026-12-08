@@ -7,6 +7,9 @@ import com.quantfolio.domain.backtest.BacktestRepository
 import com.quantfolio.domain.strategy.Strategy
 import com.quantfolio.domain.strategy.StrategyRepository
 import com.quantfolio.domain.strategy.StrategyStatus
+import com.quantfolio.domain.trading.Order
+import com.quantfolio.domain.trading.OrderRepository
+import com.quantfolio.domain.trading.OrderStatus
 import com.quantfolio.domain.trading.Position
 import com.quantfolio.domain.trading.PositionRepository
 import com.quantfolio.domain.user.User
@@ -49,6 +52,7 @@ class StrategiesControllerTest(
     @Autowired private val strategies: StrategyRepository,
     @Autowired private val backtests: BacktestRepository,
     @Autowired private val positions: PositionRepository,
+    @Autowired private val orders: OrderRepository,
     @Autowired private val redis: StringRedisTemplate,
 ) {
     @MockitoSpyBean lateinit var props: QuantfolioProperties
@@ -158,6 +162,16 @@ class StrategiesControllerTest(
             jsonPath("$.description") { value(null) }
             jsonPath("$.config.period") { value(14) }
         }
+        // 생성과 같은 길이 제한 — 빈 이름·255자 초과 이름·2000자 초과 설명은 422(원본은 PATCH 에 검증이 없어 빈 이름 저장·DB 오류 500)
+        for (body in listOf("""{"name":""}""", """{"name":"${"x".repeat(256)}"}""", """{"description":"${"x".repeat(2001)}"}""")) {
+            mvc.patch("/api/strategies/${s1.id}") {
+                cookie(me.cookie)
+                contentType = MediaType.APPLICATION_JSON
+                content = body
+            }.andExpect { status { isUnprocessableContent() } }
+        }
+        assertEquals("one", strategies.findById(s1.id!!).get().name)
+
         mvc.patch("/api/strategies/reorder") {
             cookie(me.cookie)
             contentType = MediaType.APPLICATION_JSON
@@ -236,10 +250,24 @@ class StrategiesControllerTest(
             status { isConflict() }
             jsonPath("$.detail") { value("미청산 포지션이 있어 삭제할 수 없습니다. 먼저 청산하거나 다른 전략으로 이관하세요.") }
         }
+        // 정지는 주문을 취소하지 않는다 — 미종결 주문이 나중에 체결되면 strategy_id 가 SET NULL 된 주문이 전략 없는 포지션을 만든다.
+        val pending = me.strategy()
+        orders.save(Order(me.user.id!!, pending.id, "005930", "buy", BigDecimal.ONE, idempotencyKey = "del-${UUID.randomUUID()}", status = OrderStatus.submitted))
+        mvc.delete("/api/strategies/${pending.id}") { cookie(me.cookie) }.andExpect {
+            status { isConflict() }
+            jsonPath("$.detail") { value(OPEN_ORDER_DETAIL) }
+        }
+        val done = me.strategy()
+        orders.save(Order(me.user.id!!, done.id, "005930", "buy", BigDecimal.ONE, idempotencyKey = "del-${UUID.randomUUID()}", status = OrderStatus.filled))
+        mvc.delete("/api/strategies/${done.id}") { cookie(me.cookie) }.andExpect { status { isNoContent() } }
         val ok = me.strategy()
         val bt = backtests.save(Backtest(ok.id!!, Instant.parse("2024-01-01T00:00:00Z"), Instant.parse("2024-12-31T00:00:00Z")))
         mvc.delete("/api/strategies/${ok.id}") { cookie(me.cookie) }.andExpect { status { isNoContent() } }
         assertFalse(strategies.existsById(ok.id!!))
         assertFalse(backtests.existsById(bt.id!!)) // DB FK CASCADE
+    }
+
+    private companion object {
+        const val OPEN_ORDER_DETAIL = "체결 확인이 끝나지 않은 주문이 있어 삭제할 수 없습니다. 주문이 종결되거나 수동 정리된 뒤 다시 시도하세요."
     }
 }

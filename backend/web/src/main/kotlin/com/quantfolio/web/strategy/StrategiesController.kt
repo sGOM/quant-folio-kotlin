@@ -35,7 +35,12 @@ data class StrategyCreate(
     @field:NotNull val config: Map<String, Any?>?,
 )
 
-data class StrategyUpdate(val name: String? = null, val description: String? = null, val config: Map<String, Any?>? = null)
+/** 전달된 필드만 바꾼다. 길이 제한은 [StrategyCreate] 와 같다(원본은 PATCH 에 검증이 없었다). */
+data class StrategyUpdate(
+    @field:Size(min = 1, max = 255) val name: String? = null,
+    @field:Size(max = 2000) val description: String? = null,
+    val config: Map<String, Any?>? = null,
+)
 
 data class StrategyOut(
     val id: Int,
@@ -98,7 +103,7 @@ class StrategiesController(
 
     /** 부분 갱신(전달된 필드만). 설명은 공백이면 null. */
     @PatchMapping("/{id}")
-    fun update(@CurrentUser user: User, @PathVariable id: Int, @RequestBody payload: StrategyUpdate): StrategyOut {
+    fun update(@CurrentUser user: User, @PathVariable id: Int, @Valid @RequestBody payload: StrategyUpdate): StrategyOut {
         val s = strategies.owned(user, id)
         payload.name?.let { s.name = it }
         payload.description?.let { s.description = it.trim().ifEmpty { null } }
@@ -120,6 +125,12 @@ class StrategiesController(
             MapSqlParameterSource("u", user.id).addValue("s", id), Boolean::class.java,
         ) == true
         if (open) throw ApiException(HttpStatus.CONFLICT, "미청산 포지션이 있어 삭제할 수 없습니다. 먼저 청산하거나 다른 전략으로 이관하세요.")
+        // 정지는 주문을 취소하지 않는다. 삭제(orders.strategy_id SET NULL) 뒤 이 주문이 체결되면 전략 없는 포지션이 생긴다(원본은 포지션만 봤다).
+        val pendingOrders = jdbc.queryForObject(
+            "select exists(select 1 from orders where user_id = :u and strategy_id = :s and closed_at is null and status in ('pending', 'submitted', 'partial'))",
+            MapSqlParameterSource("u", user.id).addValue("s", id), Boolean::class.java,
+        ) == true
+        if (pendingOrders) throw ApiException(HttpStatus.CONFLICT, "체결 확인이 끝나지 않은 주문이 있어 삭제할 수 없습니다. 주문이 종결되거나 수동 정리된 뒤 다시 시도하세요.")
         strategies.delete(s)
     }
 }

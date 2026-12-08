@@ -80,7 +80,12 @@ class Fills(
                 pos.qty = newQty
                 positions.save(pos)
             }
-        } else if (pos != null) {
+        } else if (pos == null) {
+            log.warn("포지션 없는 매도 체결 {}주 — 보유수량 반영 없음 user={} strategy={} symbol={}(정합 경쟁·이중 체결 의심)", fillQty, order.userId, order.strategyId, order.symbol)
+            if (order.strategyId != null) {
+                oversellWarning = "${order.symbol} 매도 체결 ${fillQty.toPlainString()}주를 기록했으나 이 전략·계좌의 포지션이 없어 보유수량에 반영하지 않았습니다(정합 경쟁 의심 — 확인 필요)."
+            }
+        } else {
             if (fillQty > pos.qty) {
                 log.warn("오버셀 감지: 매도 체결 {}주가 보유수량 {}주를 초과 — 0으로 클램프 user={} strategy={} symbol={}(정합 경쟁·이중 체결 의심)", fillQty, pos.qty, order.userId, order.strategyId, order.symbol)
                 if (order.strategyId != null) {
