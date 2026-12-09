@@ -22,6 +22,7 @@ paths:
 ## 함정
 
 - 백업의 DB 비밀번호는 `PGPASSWORD` 로만(명령 인자는 프로세스 목록에 보인다).
+- 백업은 끝까지 풀어 pg_dump 완료 표식(`-- PostgreSQL database dump complete`)을 확인한 뒤에만 성공이다 — 표식 뒤에 줄이 붙는 버전이 있어 마지막 줄이 아니라 꼬리 구간에서 찾는다.
 - 백업 신선도 감시(`BackupFreshness`)는 **엔진** 루프에서 KST 9시대에 돈다 — 워커를 감시하는 일을 워커 안에 두지 않는다.
 - 뉴스 XML 은 DOCTYPE 금지(XXE). 원본 의미: XML 이 엔티티를 풀고 HTML unescape 가 한 번 더 — "고치지" 말 것.
 - **공식 일일 적재는 30분마다 반복**(KRX Open API 공개 시각 미실측). 멱등은 원장에 맡긴다 — "목표일 끝났으면 skip" 을

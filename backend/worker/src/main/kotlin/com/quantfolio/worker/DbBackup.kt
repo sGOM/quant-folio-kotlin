@@ -17,6 +17,7 @@ import java.nio.file.StandardCopyOption
 import java.time.Clock
 import java.time.Duration
 import java.time.format.DateTimeFormatter
+import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
 
 /** pg_dump 접속 정보(비밀번호는 환경변수로만 넘긴다 — 프로세스 목록·로그 노출 방지). */
@@ -45,7 +46,8 @@ object PgDump : Dumper {
 
 /**
  * 야간 DB 백업(원본 `worker.backup_database`·`check_backup_freshness`). pg_dump+gzip → `/backups/quant_YYYYMMDD_HHMMSS.sql.gz`
- * (tmp 에 쓰고 이름 변경), 14일 보존, 성공 시각을 Redis 에 기록. 실패는 critical 알림(결과로 표현하고 예외는 던지지 않는다).
+ * (tmp 에 쓰고 끝까지 풀어 완료 표식을 확인한 뒤 이름 변경), 14일 보존, 성공 시각을 Redis 에 기록. 실패는 critical 알림(결과로 표현하고 예외는 던지지 않는다).
+ * [copyDir] 가 있으면 검증된 백업을 그곳에도 복사한다(Docker 볼륨과 다른 호스트 경로 — 볼륨 삭제·손상 대비). 복사 실패는 따로 critical.
  */
 @Component
 class DbBackup(
@@ -56,6 +58,7 @@ class DbBackup(
     @Value("\${spring.datasource.username:quant}") private val dbUser: String,
     @Value("\${spring.datasource.password:}") private val dbPassword: String,
     @Value("\${quantfolio.backup-dir:/backups}") private val backupDir: String,
+    @Value("\${quantfolio.backup-copy-dir:}") private val copyDir: String,
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
     var dumper: Dumper = PgDump
@@ -74,6 +77,7 @@ class DbBackup(
         val tmp = dir.resolve("quant_$ts.sql.gz.tmp")
         val size = try {
             GZIPOutputStream(Files.newOutputStream(tmp)).use { dumper.dump(conn(), it) }
+            verify(tmp)
             Files.move(tmp, out, StandardCopyOption.REPLACE_EXISTING)
             Files.size(out)
         } catch (e: Exception) {
@@ -84,9 +88,45 @@ class DbBackup(
         }
         val removed = prune(dir)
         redis.opsForValue().set(RedisKeys.BACKUP_LAST_SUCCESS, pyIsoformat(clock.instant().atZone(MarketClock.KST)))
-        val result = linkedMapOf<String, Any?>("ok" to true, "path" to out.toString(), "size_bytes" to size, "removed" to removed)
+        val copy = copyDir.ifBlank { null }?.let { copyOut(out, Path.of(it)) }
+        val result = linkedMapOf<String, Any?>("ok" to true, "path" to out.toString(), "size_bytes" to size, "removed" to removed, "copy" to copy)
         log.info("DB 백업 완료: {}", result)
         return result
+    }
+
+    /**
+     * 끝까지 풀어 gzip CRC 를 확인하고, 마지막 청크 두 개(64KB 이상)에 pg_dump 완료 표식이 있는지 본다(중간에 끊긴 덤프는 표식이 없다).
+     * 표식 뒤에 unrestrict 메타명령 줄이 붙는 pg_dump 버전이 있어 마지막 줄이 아니라 꼬리 구간에서 찾는다.
+     */
+    private fun verify(file: Path) {
+        var prev = ByteArray(0)
+        var cur = ByteArray(0)
+        GZIPInputStream(Files.newInputStream(file)).use { input ->
+            val buf = ByteArray(CHUNK_BYTES)
+            while (true) {
+                val n = input.readNBytes(buf, 0, buf.size) // 마지막 청크 외엔 꽉 채워 읽는다
+                if (n == 0) break
+                prev = cur
+                cur = buf.copyOf(n)
+                if (n < buf.size) break
+            }
+        }
+        check(DUMP_COMPLETE in String(prev + cur, Charsets.UTF_8)) { "백업 검증 실패 — 덤프 완료 표식 없음(잘린 덤프)" }
+    }
+
+    /** 다른 경로로 복사(tmp → 이름 변경)하고 그곳도 같은 보존기간으로 정리한다. 실패하면 critical 알림 후 null. */
+    private fun copyOut(src: Path, dir: Path): String? = try {
+        Files.createDirectories(dir)
+        val dest = dir.resolve(src.fileName)
+        val tmp = dir.resolve("${src.fileName}.tmp")
+        Files.copy(src, tmp, StandardCopyOption.REPLACE_EXISTING)
+        Files.move(tmp, dest, StandardCopyOption.REPLACE_EXISTING)
+        prune(dir)
+        dest.toString()
+    } catch (e: Exception) {
+        log.error("DB 백업 사본 복사 실패: {}", e.message)
+        alerts.publish(null, 0, AlertSeverity.critical, "DB 백업 사본 복사 실패($dir): ${e.message}", "db_backup_copy_failed")
+        null
     }
 
     /** 보존기간(14일)을 넘긴 `quant_*.sql.gz` 삭제(mtime 기준). */
@@ -101,5 +141,7 @@ class DbBackup(
 
     private companion object {
         const val RETENTION_DAYS = 14L
+        const val CHUNK_BYTES = 64 * 1024
+        const val DUMP_COMPLETE = "-- PostgreSQL database dump complete"
     }
 }

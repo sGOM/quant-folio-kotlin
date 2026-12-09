@@ -27,7 +27,7 @@ x-backend: &backend
   build: ./backend
   restart: unless-stopped
   env_file: .env
-  environment:
+  environment: &backend-env
     DATABASE_JDBC_URL: jdbc:postgresql://db:5432/${POSTGRES_DB:-quant}
     REDIS_URL: redis://redis:6379/0
   secrets: *backend-secrets
@@ -109,9 +109,14 @@ services:
     depends_on:
       web:
         condition: service_healthy
+    environment:
+      <<: *backend-env
+      QUANTFOLIO_BACKUP_COPY_DIR: /backups-copy
     volumes:
-      # 야간 DB 백업 산출물. 로컬 볼륨 전용(오프사이트 반출 없음).
+      # 야간 DB 백업 산출물(Docker 볼륨).
       - db_backups:/backups
+      # 검증된 백업의 사본 — 볼륨 삭제(down -v)·손상 대비. .env 의 BACKUP_COPY_HOST_DIR 로 다른 디스크·동기화 폴더를 지정한다.
+      - ${BACKUP_COPY_HOST_DIR:-./backups}:/backups-copy
 
   frontend:
     build:
