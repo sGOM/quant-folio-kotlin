@@ -43,7 +43,7 @@ class BaselineMigrationTest {
             listOf(
                 "alerts", "backtests", "buyback_events", "dart_corp_codes", "dart_financials", "dividends", "executions", "external_fetches", "index_constituents",
                 "index_ohlcv", "index_ohlcv_coverage", "kis_stock_master_snapshots", "news_article_symbols",
-                "news_articles", "orders", "positions", "price_ticks", "risk_limits", "sector_map_snapshots",
+                "news_articles", "orders", "positions", "price_ticks", "rebalance_mdd_state", "risk_limits", "sector_map_snapshots",
                 "stock_daily_snapshots", "stock_period_stats", "strategies", "users",
             ),
             tables,
