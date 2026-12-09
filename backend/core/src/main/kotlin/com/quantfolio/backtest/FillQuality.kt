@@ -89,7 +89,7 @@ object FillQuality {
                     continue
                 }
                 val fallback = !(o.decisionPrice != null && o.decisionPrice > 0)
-                val arrival = if (fallback) ct.also { fallbacks++ } else o.decisionPrice!!
+                val arrival = if (fallback) ct.also { fallbacks++ } else o.decisionPrice
                 val s = smap[o.symbol] ?: slipBase
                 val sBp = s * 1e4
                 val pBt = ct1 * (1.0 + d * s)

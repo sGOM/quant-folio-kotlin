@@ -11,6 +11,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
 import org.springframework.context.annotation.Import
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
+import org.springframework.test.json.JsonCompareMode
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.get
 import org.springframework.test.web.servlet.post
@@ -45,7 +46,7 @@ class ProbeConfig
 class ApiContractTest(@Autowired private val mvc: MockMvc) {
     @Test
     fun apiExceptionHasDetail() {
-        mvc.get("/probe/conflict").andExpect { status { isConflict() }; content { json("""{"detail":"x"}""", true) } }
+        mvc.get("/probe/conflict").andExpect { status { isConflict() }; content { json("""{"detail":"x"}""", JsonCompareMode.STRICT) } }
     }
 
     @Test
@@ -71,28 +72,28 @@ class ApiContractTest(@Autowired private val mvc: MockMvc) {
     fun unhandledIs500Generic() {
         mvc.get("/probe/boom").andExpect {
             status { isInternalServerError() }
-            content { json("""{"detail":"Internal Server Error"}""", true) }
+            content { json("""{"detail":"Internal Server Error"}""", JsonCompareMode.STRICT) }
         }
     }
 
     @Test
     fun snakeCaseAndNulls() {
-        mvc.get("/probe/sample").andExpect { content { json("""{"foo_bar":1,"maybe":null}""", true) } }
+        mvc.get("/probe/sample").andExpect { content { json("""{"foo_bar":1,"maybe":null}""", JsonCompareMode.STRICT) } }
     }
 
     @Test
     fun nanBecomesNull() {
-        mvc.get("/probe/numbers").andExpect { content { json("""{"nan":null,"inf":null,"ok":1.5}""", true) } }
+        mvc.get("/probe/numbers").andExpect { content { json("""{"nan":null,"inf":null,"ok":1.5}""", JsonCompareMode.STRICT) } }
     }
 
     @Test
     fun instantIsIso() {
-        mvc.get("/probe/when").andExpect { content { json("""{"at":"2026-10-19T01:02:03.456Z"}""", true) } }
+        mvc.get("/probe/when").andExpect { content { json("""{"at":"2026-10-19T01:02:03.456Z"}""", JsonCompareMode.STRICT) } }
     }
 
     @Test
     fun unknownPathIs404Detail() {
-        mvc.get("/nope").andExpect { status { isNotFound() }; content { json("""{"detail":"Not Found"}""", true) } }
+        mvc.get("/nope").andExpect { status { isNotFound() }; content { json("""{"detail":"Not Found"}""", JsonCompareMode.STRICT) } }
     }
 
     @Test

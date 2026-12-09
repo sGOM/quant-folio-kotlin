@@ -140,7 +140,7 @@ object Rebalance {
                 if (Cfg.truthy(gate)) cands = cands.filter { passesVolGate(priceHistory[it.first], gate!!) }
                 selection["min_score"]?.let { min -> cands = cands.filter { it.second >= Cfg.num(min) } }
                 ranked = cands.sortedByDescending { it.second }.take(topN)
-                ranked!!.map { it.first }
+                ranked.map { it.first }
             }
             "custom" -> {
                 val rule = mapOf("type" to "custom", "entry" to selection["entry"], "exit" to selection["exit"])
@@ -161,7 +161,7 @@ object Rebalance {
             }.sortedByDescending { it.second }.take(topN).map { it.first }
         }
         if (selected.isEmpty()) return emptyMap()
-        if (weighting == "score" && ranked != null) return rankWeighted(ranked!!)
+        if (weighting == "score" && ranked != null) return rankWeighted(ranked)
         if (weighting == "inverse_vol") {
             val v = vols ?: selected.associateWith { s -> priceHistory[s]?.let { MetricsCommon.computeVolAnn(it.dropNa().tail(253)) } }
             return inverseVol(v, selected)
