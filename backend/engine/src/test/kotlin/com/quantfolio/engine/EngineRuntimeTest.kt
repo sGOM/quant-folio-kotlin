@@ -49,6 +49,7 @@ class EngineRuntimeTest(
     @MockitoSpyBean lateinit var brokers: BrokerCredentials
     @MockitoBean lateinit var realtime: KisRealtime // 실제 KIS WS 에 붙지 않게
     @MockitoBean lateinit var calendar: MarketCalendar // 기본 false = 장 마감 — 살아 있는 러너가 틱에서 아무것도 하지 않는다
+    @MockitoBean lateinit var krxHolidays: com.quantfolio.market.KrxHolidays // 연도 판정은 core 테스트 — 여기선 알림 경로만
 
     private fun anyUser(): User = any(User::class.java) ?: User(email = "", passwordHash = "")
 
@@ -215,6 +216,22 @@ class EngineRuntimeTest(
         val a = alerts.findAll().filter { it.userId == null && it.code == "runner_failures" }
         assertEquals(1, a.size)
         assertEquals("체결 재조회 루프 연속 3회 실패 — 미체결 주문이 정합되지 않고 있을 수 있음. 마지막 원인: 2건 체결 정합 오류(개별 주문/사용자 단위)", a.single().message)
+    }
+
+    /** 휴장일 목록에 해당 연도가 없으면 전역 warning 1건(20시간 dedup), 있으면 알림 없음. */
+    @Test
+    fun missingHolidayYearAlertsOnce() {
+        fun holidayAlerts() = alerts.findAll().filter { it.userId == null && it.code == "krx_holidays_missing" }
+        holidayAlerts().forEach { alerts.delete(it) }
+        given(krxHolidays.missingYear(any(java.time.LocalDate::class.java) ?: java.time.LocalDate.MIN)).willReturn(null)
+        runtime.checkHolidayList()
+        assertTrue(holidayAlerts().isEmpty())
+        given(krxHolidays.missingYear(any(java.time.LocalDate::class.java) ?: java.time.LocalDate.MIN)).willReturn(2028)
+        repeat(2) { runtime.checkHolidayList() }
+        val a = holidayAlerts()
+        assertEquals(1, a.size)
+        assertEquals(com.quantfolio.domain.alert.AlertSeverity.warning, a.single().severity)
+        assertTrue("2028년" in a.single().message)
     }
 
     /** 수용 기준 7: 재기동 시 DB 의 live 전략 복구 + heartbeat 키. */

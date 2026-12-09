@@ -863,6 +863,7 @@ export type AlertCode =
   | "fill_quality_drift"
   | "slippage_calibration_proposed"
   | "ohlcv_ingest_failure_rate"
+  | "snapshot_ingest_failure_rate"
   | "db_backup_failed"
   | "db_backup_stale"
   | "db_backup_s3_upload_failed"

@@ -37,6 +37,7 @@ const CODE_LABEL: Record<string, string> = {
   fill_quality_drift: "체결 정합 이탈",
   slippage_calibration_proposed: "슬리피지 캘리브레이션 제안",
   ohlcv_ingest_failure_rate: "일봉 적재 실패율 초과",
+  snapshot_ingest_failure_rate: "야간 스냅샷 적재 실패율 초과",
   db_backup_failed: "DB 백업 실패",
   db_backup_stale: "DB 백업 신선도 초과",
   db_backup_s3_upload_failed: "DB 백업 오프사이트 업로드 실패",
