@@ -21,9 +21,6 @@ import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.bind.annotation.RestController
 import java.time.Duration
 
-/** 로그인 시도 제한의 사용자 키. 입력 username 과 무관한 고정값이라 username 을 바꿔 제한을 우회할 수 없다. */
-internal const val OWNER_THROTTLE_KEY = "owner"
-
 /**
  * 로그인·로그아웃(서버측 세션). 혼자 쓰는 서비스라 로그인은 form `password` 하나로 내부 소유자(`TRADING_OWNER_USER_ID`)의
  * 기존 비밀번호 해시만 검증한다. 구버전 클라이언트가 보내는 `username` 은 읽지 않는다(다른 사용자를 고를 수 없다). 회원가입은 거부.
@@ -46,7 +43,7 @@ class AuthController(
         response: HttpServletResponse,
     ): UserOut {
         val ip = ClientIp.of(request)
-        if (throttle.blocked(OWNER_THROTTLE_KEY, ip)) {
+        if (throttle.blocked(ip)) {
             throw ApiException(HttpStatus.TOO_MANY_REQUESTS, "로그인 시도가 너무 많습니다. 잠시 후 다시 시도하세요.")
         }
         val ownerId = props.tradingOwnerUserId
@@ -58,10 +55,10 @@ class AuthController(
             throw ApiException(HttpStatus.SERVICE_UNAVAILABLE, "로그인을 사용할 수 없습니다. 서버 설정을 확인하세요.")
         }
         if (!Passwords.verify(password, user.passwordHash)) {
-            throttle.recordFailure(OWNER_THROTTLE_KEY, ip)
+            throttle.recordFailure(ip)
             throw ApiException(HttpStatus.UNAUTHORIZED, "비밀번호가 올바르지 않습니다.")
         }
-        throttle.reset(OWNER_THROTTLE_KEY)
+        throttle.reset(ip)
         response.addHeader(HttpHeaders.SET_COOKIE, sessionCookie(sessions.create(user.id!!), Duration.ofMinutes(props.sessionTtlMinutes)))
         return user.toOut(brokers)
     }

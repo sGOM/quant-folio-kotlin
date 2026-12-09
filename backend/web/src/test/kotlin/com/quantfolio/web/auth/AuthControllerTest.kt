@@ -7,7 +7,6 @@ import com.quantfolio.domain.user.UserRepository
 import com.quantfolio.security.Passwords
 import com.quantfolio.test.ContainersConfig
 import jakarta.servlet.http.Cookie
-import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.mockito.BDDMockito.willReturn
 import org.springframework.beans.factory.annotation.Autowired
@@ -41,13 +40,6 @@ class AuthControllerTest(
 
     @MockitoSpyBean lateinit var props: QuantfolioProperties
 
-    private val ownerFailKey = RedisKeys.loginFailByEmail(OWNER_THROTTLE_KEY)
-
-    @BeforeEach
-    fun clearOwnerThrottle() {
-        redis.delete(ownerFailKey)
-    }
-
     /** 내부 소유자(`TRADING_OWNER_USER_ID`)로 지정한 사용자. */
     private fun ownerUser(hash: String = Passwords.hash("password-1")) =
         saveUser(email(), hash = hash).also { willReturn(it.id).given(props).tradingOwnerUserId }
@@ -75,8 +67,10 @@ class AuthControllerTest(
     @Test
     fun loginWithPasswordOnlyAsOwnerSetsCookieAndResets() {
         val owner = ownerUser()
-        redis.opsForValue().set(ownerFailKey, "3")
-        val result = login(null, "password-1").andExpect {
+        val ip = UUID.randomUUID().toString()
+        val ipKey = RedisKeys.loginFailByIp(ip)
+        redis.opsForValue().set(ipKey, "3")
+        val result = login(null, "password-1", ip).andExpect {
             status { isOk() }
             jsonPath("$.id") { value(owner.id!!) }
             jsonPath("$.email") { value(owner.email) }
@@ -84,7 +78,7 @@ class AuthControllerTest(
         }.andReturn()
         val sid = result.response.getCookie(SESSION_COOKIE)!!.value
         assertEquals(owner.id, sessions.userId(sid))
-        assertNull(redis.opsForValue().get(ownerFailKey))
+        assertNull(redis.opsForValue().get(ipKey))
     }
 
     @Test
@@ -98,13 +92,14 @@ class AuthControllerTest(
     }
 
     @Test
-    fun loginWrongPassword401CountsOwnerKey() {
+    fun loginWrongPassword401CountsIp() {
         ownerUser()
-        login(null, "wrong-pass").andExpect {
+        val ip = UUID.randomUUID().toString()
+        login(null, "wrong-pass", ip).andExpect {
             status { isUnauthorized() }
             jsonPath("$.detail") { value("비밀번호가 올바르지 않습니다.") }
         }
-        assertEquals("1", redis.opsForValue().get(ownerFailKey))
+        assertEquals("1", redis.opsForValue().get(RedisKeys.loginFailByIp(ip)))
     }
 
     @Test
@@ -121,14 +116,17 @@ class AuthControllerTest(
     }
 
     @Test
-    fun loginBlockedAfterTenFailuresEvenWithChangingUsername() {
+    fun loginBlockedAfterTenFailuresFromSameIpEvenWithChangingUsername() {
         ownerUser()
-        repeat(10) { login(email(), "wrong-pass").andExpect { status { isUnauthorized() } } }
-        // 올바른 비밀번호·새 username·새 IP 여도 차단 상태면 429.
-        login(email(), "password-1").andExpect {
+        val ip = UUID.randomUUID().toString()
+        repeat(10) { login(email(), "wrong-pass", ip).andExpect { status { isUnauthorized() } } }
+        // 같은 IP 는 올바른 비밀번호·새 username 이어도 429.
+        login(email(), "password-1", ip).andExpect {
             status { isTooManyRequests() }
             jsonPath("$.detail") { value("로그인 시도가 너무 많습니다. 잠시 후 다시 시도하세요.") }
         }
+        // 다른 IP 의 소유자는 잠기지 않는다 — 남이 틀린 비밀번호로 소유자를 잠그던 문제.
+        login(null, "password-1").andExpect { status { isOk() } }
     }
 
     @Test
