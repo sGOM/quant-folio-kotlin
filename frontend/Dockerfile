@@ -19,6 +19,8 @@ WORKDIR /app
 ENV NODE_ENV=production
 COPY --from=build /app/package.json /app/next.config.mjs ./
 COPY --from=build /app/node_modules ./node_modules
-COPY --from=build /app/.next ./.next
+# root 로 돌리지 않는다 — 실행 중 쓰는 곳은 .next/cache 뿐이라 .next 만 node 소유로.
+COPY --from=build --chown=node:node /app/.next ./.next
+USER node
 EXPOSE 3000
 CMD ["npm", "run", "start"]
