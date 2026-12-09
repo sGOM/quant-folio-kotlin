@@ -55,6 +55,7 @@ class BacktestsController(
     private val runner: BacktestRunner,
     private val tx: org.springframework.transaction.support.TransactionTemplate,
     private val redis: StringRedisTemplate,
+    private val clock: java.time.Clock,
 ) {
     private fun ownedBacktest(user: User, id: Int): Backtest {
         val bt = backtests.findById(id).orElse(null)
@@ -86,7 +87,7 @@ class BacktestsController(
             val saved = backtests.saveAndFlush(
                 Backtest(
                     strategy.id!!, MarketClock.kstStart(start), MarketClock.kstEnd(end),
-                    num(result["total_return"]), num(result["mdd"]), num(result["sharpe"]), result,
+                    num(result["total_return"]), num(result["mdd"]), num(result["sharpe"]), result, createdAt = clock.instant(),
                 ),
             )
             strategies.markBacktested(strategy.id!!) // 실행 전에 읽은 엔티티를 save 하면 백테스트 도중의 이름·설정 수정을 덮는다

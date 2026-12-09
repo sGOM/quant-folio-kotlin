@@ -17,6 +17,7 @@ import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
 import java.math.BigDecimal
 import java.math.MathContext
+import java.time.Clock
 
 /**
  * 체결 반영의 단일 진입점(원본 `engine/fills.py`) — executor(주문 직후)와 reconcile(주기 재조회)이 같은 로직을 쓴다.
@@ -29,6 +30,7 @@ class Fills(
     private val orders: OrderRepository,
     private val alerts: AlertPublisher,
     private val jdbc: NamedParameterJdbcTemplate,
+    private val clock: Clock,
 ) {
     private val log = LoggerFactory.getLogger("engine.fills")
 
@@ -67,7 +69,8 @@ class Fills(
         val pos = positions.findByUserIdAndBrokerAccountKeyAndStrategyIdAndSymbol(order.userId, accountKey, order.strategyId, order.symbol)
         val fillQty = BigDecimal(qty)
         val positionQty = if (order.side == "buy") fillQty else fillQty.min(pos?.qty ?: BigDecimal.ZERO).max(BigDecimal.ZERO)
-        executions.save(Execution(orderId, order.strategyId, fillQty, price, accountPositionQty = positionQty))
+        // 체결 시각도 주입 시계로 — 일일 손익·실전 게이트가 같은 시계의 KST 당일 경계로 이 값을 거른다.
+        executions.save(Execution(orderId, order.strategyId, fillQty, price, executedAt = clock.instant(), accountPositionQty = positionQty))
         order.status = if (fullyFilled) OrderStatus.filled else OrderStatus.partial
         orders.save(order)
         var oversellWarning: String? = null

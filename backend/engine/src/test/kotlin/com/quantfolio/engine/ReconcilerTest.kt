@@ -1756,6 +1756,17 @@ class ReconcilerTest(
      * 증분 기록 뒤 종결 조건부 update 가 실패하면(락 만료 뒤 다른 경로가 같은 트랜잭션 구간에 상태를 바꾼 것과 같은 효과) 기록한 증분까지 되돌린다 —
      * 증분만 기록되고 종결 안 된 반쪽 상태를 남기지 않는다. 경합은 `Fills.record` 직후 같은 트랜잭션에서 주문 상태를 바꿔 만든다(main 코드 훅 없음).
      */
+    /** 체결 시각은 주입 시계 — 일일 손익·실전 게이트의 KST 당일 경계가 같은 시계를 본다. */
+    @Test
+    fun executionTimeComesFromInjectedClock() {
+        val (uid, sid) = setup()
+        val o = order(uid, sid, "005930", 2, OrderStatus.submitted, "CLOCK-1")
+        val at = Instant.parse("2026-11-06T01:23:45Z")
+        val fixed = Fills(executions, positions, orders, ctx.getBean(AlertPublisher::class.java), ctx.getBean(NamedParameterJdbcTemplate::class.java), Clock.fixed(at, ZoneOffset.UTC))
+        ctx.getBean(TransactionTemplate::class.java).execute { fixed.record(o, 2, BigDecimal("1000"), true, expectedRecordedQty = 0) }
+        assertEquals(at, executions.findAll().single { it.orderId == o.id }.executedAt)
+    }
+
     @Test
     fun manualResolveRollsBackRecordedIncrementWhenCloseFails() {
         val (uid, sid) = setup()
@@ -1764,7 +1775,7 @@ class ReconcilerTest(
         positions.save(com.quantfolio.domain.trading.Position(uid, sid, "005930", BigDecimal.ONE, BigDecimal("1000"), brokerAccountKey = TEST_KIS_ACCOUNT_KEY))
         val jdbc = ctx.getBean(NamedParameterJdbcTemplate::class.java)
         var recordedInTx = 0
-        val racingFills = object : Fills(executions, positions, orders, ctx.getBean(AlertPublisher::class.java), jdbc) {
+        val racingFills = object : Fills(executions, positions, orders, ctx.getBean(AlertPublisher::class.java), jdbc, ctx.getBean(java.time.Clock::class.java)) {
             override fun record(order: Order, qty: Int, price: BigDecimal, fullyFilled: Boolean, expectedRecordedQty: Int): Fills.RecordedFill? {
                 val r = super.record(order, qty, price, fullyFilled, expectedRecordedQty)
                 recordedInTx = recordedQty(order.id!!)
