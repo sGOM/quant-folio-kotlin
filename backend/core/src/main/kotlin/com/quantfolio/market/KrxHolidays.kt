@@ -14,4 +14,14 @@ class KrxHolidays(@Value("\${quantfolio.market.krx-holidays:}") raw: String = ""
     val days: Set<LocalDate> = raw.split(',').map { it.trim() }.filter { it.isNotEmpty() }.mapTo(HashSet()) { LocalDate.parse(it) }
 
     operator fun contains(d: LocalDate) = d in days
+
+    /** 목록에 날짜가 하나도 없는 해 — 올해, 또는 12월이면 다음 해. 둘 다 있으면 null. 매년 갱신을 잊는 것을 잡는다. */
+    fun missingYear(today: LocalDate): Int? {
+        val years = days.mapTo(HashSet()) { it.year }
+        return when {
+            today.year !in years -> today.year
+            today.monthValue == 12 && today.year + 1 !in years -> today.year + 1
+            else -> null
+        }
+    }
 }

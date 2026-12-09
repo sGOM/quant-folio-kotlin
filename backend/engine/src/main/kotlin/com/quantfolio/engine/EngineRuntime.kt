@@ -10,6 +10,7 @@ import com.quantfolio.domain.alert.AlertSeverity
 import com.quantfolio.domain.strategy.StrategyRepository
 import com.quantfolio.domain.strategy.StrategyStatus
 import com.quantfolio.domain.user.UserRepository
+import com.quantfolio.market.KrxHolidays
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.context.SmartLifecycle
@@ -42,6 +43,7 @@ class EngineRuntime(
     private val liveGate: LiveGateService,
     private val alerts: AlertPublisher,
     private val backupFreshness: BackupFreshness,
+    private val krxHolidays: KrxHolidays,
     private val redis: StringRedisTemplate,
     private val listeners: RedisMessageListenerContainer,
     private val props: QuantfolioProperties,
@@ -74,7 +76,23 @@ class EngineRuntime(
         loops += loop("engine-reconcile", 60) { reconcileOnce() }
         loops += loop("engine-fill-notice", 60) { syncNoticesGuarded() }
         // 백업 감시는 워커 밖에서(워커가 죽으면 워커 안 감시도 죽는다). 1시간 간격이라 KST 9시대에 하루 한 번 걸린다 — 원본은 09:00 배치.
-        loops += loop("engine-backup-watch", 3600) { if (MarketClock.nowKst(ctx.clock).hour == 9) backupFreshness.check() }
+        // 휴장일 목록 점검도 같은 시각에 — 목록은 사람이 매년 넣는다(KIS 모의는 휴장일 조회가 안 돼 이 목록이 유일한 사전 근거).
+        loops += loop("engine-backup-watch", 3600) {
+            if (MarketClock.nowKst(ctx.clock).hour == 9) {
+                checkHolidayList()
+                backupFreshness.check()
+            }
+        }
+    }
+
+    /** 휴장일 목록에 올해(12월이면 다음 해) 날짜가 없으면 warning — 빠지면 모의투자는 휴장일을 개장일로 판단한다. */
+    internal fun checkHolidayList() {
+        val year = krxHolidays.missingYear(MarketClock.todayKst(ctx.clock)) ?: return
+        alerts.publish(
+            null, 0, AlertSeverity.warning,
+            "KRX 휴장일 목록에 ${year}년 날짜가 없습니다 — KRX 휴장일 공지로 KRX_HOLIDAYS(quantfolio.market.krx-holidays)를 갱신하세요. 빠지면 모의투자는 휴장일을 개장일로 판단합니다.",
+            "krx_holidays_missing", dedupWindowHours = 20.0,
+        )
     }
 
     @Synchronized

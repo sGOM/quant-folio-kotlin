@@ -116,4 +116,14 @@ class LocalTradingDaysTest {
         org.junit.jupiter.api.assertThrows<java.time.format.DateTimeParseException> { com.quantfolio.market.KrxHolidays("2026-13-01") }
         assertEquals(setOf(LocalDate.of(2026, 12, 25), LocalDate.of(2026, 12, 31)), com.quantfolio.market.KrxHolidays(" 2026-12-25, 2026-12-31 ,").days)
     }
+
+    @Test
+    fun `missing year is this year, or next year in December`() {
+        val only2026 = com.quantfolio.market.KrxHolidays("2026-12-25")
+        assertNull(only2026.missingYear(LocalDate.of(2026, 11, 30)))
+        assertEquals(2027, only2026.missingYear(LocalDate.of(2026, 12, 1)))
+        assertEquals(2027, only2026.missingYear(LocalDate.of(2027, 1, 4))) // 해가 바뀐 뒤엔 올해가 비었다
+        assertNull(com.quantfolio.market.KrxHolidays("2026-12-25,2027-01-01").missingYear(LocalDate.of(2026, 12, 9)))
+        assertEquals(2026, com.quantfolio.market.KrxHolidays().missingYear(LocalDate.of(2026, 6, 1)))
+    }
 }
