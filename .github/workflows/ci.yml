@@ -4,7 +4,8 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main]
+    # 이전 작업 브랜치 — PR 없이 쌓인 커밋도 검증한다(main 에만 걸면 머지 전까지 아무도 안 돌린다).
+    branches: [main, kotlin-migration]
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
