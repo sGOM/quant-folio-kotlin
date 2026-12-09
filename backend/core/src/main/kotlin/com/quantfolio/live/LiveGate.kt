@@ -1,5 +1,6 @@
 package com.quantfolio.live
 
+import com.quantfolio.backtest.FillQualitySummary
 import org.slf4j.LoggerFactory
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -23,22 +24,20 @@ object LiveGate {
     /** Python `f"{Decimal:,.0f}"`(HALF_EVEN, 천 단위 쉼표). */
     private fun won(v: BigDecimal): String = DecimalFormat("#,##0").apply { roundingMode = RoundingMode.HALF_EVEN }.format(v)
 
-    @Suppress("UNCHECKED_CAST")
     fun decide(paper: Boolean, kisEnv: String, prodApproved: Boolean, fillReport: Map<String, Any?>, order: OrderCheck? = null, strategyId: Int? = null): Result {
         val failures = mutableListOf<String>()
         val details = linkedMapOf<String, Any?>("paper" to paper, "kis_env" to kisEnv)
         if (!paper && !prodApproved) failures += "prod 승인 플래그(KIS_PROD_APPROVED)가 꺼져 있음 — 실전 전환 미승인"
 
-        val sample = fillReport["sample"] as? Map<String, Any?> ?: emptyMap()
-        val grades = fillReport["grades"] as? Map<String, Any?> ?: emptyMap()
-        val n = (sample["n_orders"] as? Number)?.toInt() ?: 0
-        val minSample = (sample["min_sample"] as? Number)?.toInt()?.takeIf { it != 0 } ?: DEFAULT_MIN_SAMPLE
-        val m1 = grades["m1_exec"] as String?
-        val m3 = grades["m3_total"] as String?
+        val f = FillQualitySummary.of(fillReport)
+        val n = f.nOrders
+        val minSample = f.minSample?.takeIf { it != 0 } ?: DEFAULT_MIN_SAMPLE
+        val m1 = f.m1Grade
+        val m3 = f.m3Grade
         details["fill_quality"] = linkedMapOf("n_orders" to n, "min_sample" to minSample, "m1" to m1, "m3" to m3)
         if (n < minSample) {
             // 미적재로 빠진 종목 수는 원본에 없는 사유(로컬 저장소 전환 뒤 생긴 실패 종류) — 0 이면 원본 문구 그대로.
-            val notLoaded = (sample["n_symbols_not_loaded"] as? Number)?.toInt() ?: 0
+            val notLoaded = f.nSymbolsNotLoaded
             val why = if (notLoaded > 0) ", 시장데이터 미적재로 제외된 종목 ${notLoaded}개" else ""
             failures += "체결 정합 표본 부족(n=$n < $minSample$why) — 판단 불가로 실전 차단"
         } else if (m1 in BLOCKING || m3 in BLOCKING) {
