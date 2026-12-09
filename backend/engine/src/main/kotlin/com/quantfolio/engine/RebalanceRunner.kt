@@ -24,6 +24,7 @@ import tools.jackson.databind.json.JsonMapper
 import tools.jackson.module.kotlin.readValue
 import java.math.BigDecimal
 import java.math.MathContext
+import java.sql.Timestamp
 import java.time.Duration
 import java.time.LocalDate
 import java.time.OffsetDateTime
@@ -150,16 +151,35 @@ class RebalanceRunner(strategyId: Int, ctx: RunnerContext, override val tickTime
 
     private fun setRegime(off: Boolean) = ctx.redis.opsForValue().set(RedisKeys.rebalanceRegime(strategyId), if (off) "1" else "0", STATE_TTL)
 
-    fun mddState(): Map<String, Any?>? = ctx.redis.opsForValue().get(RedisKeys.mddState(strategyId, accountKey))?.let {
-        runCatching { json.readValue<Map<String, Any?>>(it) }.getOrNull()?.takeIf { s -> "hwm" in s }
+    /** Redis 가 우선, 없으면 DB 사본([STATE_TTL] 안에 쓴 것만 — Redis TTL 과 같은 수명)을 Redis 에 되살려 쓴다. */
+    fun mddState(): Map<String, Any?>? {
+        val key = RedisKeys.mddState(strategyId, accountKey)
+        val raw = ctx.redis.opsForValue().get(key) ?: restoreMddState(key) ?: return null
+        return runCatching { json.readValue<Map<String, Any?>>(raw) }.getOrNull()?.takeIf { s -> "hwm" in s }
     }
 
-    private fun setMddState(hwm: Double, killed: Boolean, killDate: LocalDate?, rearmPending: Boolean = false) =
-        ctx.redis.opsForValue().set(
-            RedisKeys.mddState(strategyId, accountKey),
-            pyJsonDumps(linkedMapOf("hwm" to hwm, "killed" to killed, "kill_date" to killDate?.toString(), "rearm_pending" to rearmPending)),
-            STATE_TTL,
+    private fun restoreMddState(key: String): String? {
+        val now = ctx.clock.instant()
+        val row = ctx.jdbc.query(
+            "select state, updated_at from rebalance_mdd_state where strategy_id = :s and broker_account_key = :a and updated_at > :since",
+            MapSqlParameterSource("s", strategyId).addValue("a", accountKey).addValue("since", Timestamp.from(now.minus(STATE_TTL))),
+        ) { rs, _ -> rs.getString(1) to rs.getTimestamp(2).toInstant() }.firstOrNull() ?: return null
+        val remaining = STATE_TTL.minus(Duration.between(row.second, now))
+        if (remaining.isPositive) ctx.redis.opsForValue().set(key, row.first, remaining)
+        log.warn("전략 {} MDD 상태가 Redis 에 없어 DB 사본으로 복구: {}", strategyId, row.first)
+        return row.first
+    }
+
+    /** Redis(화면·빠른 조회)와 DB 사본에 같은 값을 쓴다. DB 쓰기 실패는 틱 실패로 올린다 — 다음 틱이 Redis 값으로 이어간다. */
+    private fun setMddState(hwm: Double, killed: Boolean, killDate: LocalDate?, rearmPending: Boolean = false) {
+        val state = pyJsonDumps(linkedMapOf("hwm" to hwm, "killed" to killed, "kill_date" to killDate?.toString(), "rearm_pending" to rearmPending))
+        ctx.redis.opsForValue().set(RedisKeys.mddState(strategyId, accountKey), state, STATE_TTL)
+        ctx.jdbc.update(
+            "insert into rebalance_mdd_state (strategy_id, broker_account_key, state, updated_at) values (:s, :a, :st, :t) " +
+                "on conflict (strategy_id, broker_account_key) do update set state = excluded.state, updated_at = excluded.updated_at",
+            MapSqlParameterSource("s", strategyId).addValue("a", accountKey).addValue("st", state).addValue("t", Timestamp.from(ctx.clock.instant())),
         )
+    }
 
     private fun clearRearmPending() {
         val s = mddState() ?: return

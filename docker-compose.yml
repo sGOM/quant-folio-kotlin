@@ -60,8 +60,8 @@ services:
     image: redis:7.4.9-alpine
     restart: unless-stopped
     logging: *logging
-    # MDD 킬스위치·트레일 고점·마지막 리밸런싱 시각이 Redis 에만 있다 — 잃으면 쿨다운 중 킬스위치가 조용히 풀린다
-    # (RebalanceRunner.mddState 없음 → hwm=현재 평가액, killed=false). AOF(everysec)+이름 있는 볼륨으로 down/up·크래시에도 남긴다.
+    # 트레일 고점·마지막 리밸런싱 시각은 Redis 에만 있다(MDD 킬스위치 상태는 DB rebalance_mdd_state 에도 사본 — Redis 가 비면 되살린다).
+    # AOF(everysec)+이름 있는 볼륨으로 down/up·크래시에도 남긴다.
     # 주의: AOF 를 켠 Redis 는 기존 dump.rdb 를 읽지 않는다(빈 상태로 기동, 2026-11-26 실측) — 이관 절차는 cutover runbook.
     command: ["redis-server", "--appendonly", "yes"]
     volumes:
