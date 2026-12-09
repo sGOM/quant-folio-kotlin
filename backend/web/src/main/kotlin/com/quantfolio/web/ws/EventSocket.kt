@@ -1,5 +1,6 @@
 package com.quantfolio.web.ws
 
+import com.quantfolio.common.QuantfolioProperties
 import com.quantfolio.common.RedisKeys
 import com.quantfolio.web.auth.SESSION_COOKIE
 import com.quantfolio.web.auth.SessionStore
@@ -89,9 +90,10 @@ class EventSocket(
 
 @Configuration(proxyBeanMethods = false)
 @EnableWebSocket
-class WebSocketConfig(private val socket: EventSocket) : WebSocketConfigurer {
-    // 원본처럼 Origin 검사 없음 — 쿠키가 SameSite=lax 라 타 사이트 핸드셰이크엔 세션이 실리지 않는다.
+class WebSocketConfig(private val socket: EventSocket, private val props: QuantfolioProperties) : WebSocketConfigurer {
+    // 같은 출처(프록시 뒤면 forwarded 헤더 기준 — REST CORS 와 같은 판정) + 프론트 오리진만. 원본은 `*` 였다 —
+    // SameSite=lax 는 같은 사이트의 다른 포트·서비스에서 연 핸드셰이크에 쿠키를 실어 보낸다(교차 출처 WS 가로채기).
     override fun registerWebSocketHandlers(registry: WebSocketHandlerRegistry) {
-        registry.addHandler(socket, "/ws").addInterceptors(socket.auth).setAllowedOriginPatterns("*")
+        registry.addHandler(socket, "/ws").addInterceptors(socket.auth).setAllowedOrigins(props.frontendOrigin)
     }
 }

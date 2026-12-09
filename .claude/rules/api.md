@@ -37,7 +37,7 @@ paths:
   회원가입 API 는 없다(`/api/auth/register` 는 404).
 - 브루트포스 방어: IP 10회/15분 고정 윈도우 → 429, 성공하면 그 IP 카운터 삭제. 계정 키로는 막지 않는다 — 계정이 하나라
   남이 소유자를 잠글 수 있었다(2026-12-09 변경). DB 조회 전에 차단 여부를 본다. Redis 장애면 차단하지 않는다(fail-open).
-- WebSocket 도 같은 쿠키로 인증, 실패 시 close code 4401.
+- WebSocket 도 같은 쿠키로 인증, 실패 시 close code 4401. 핸드셰이크 Origin 은 같은 출처(프록시 뒤면 forwarded 헤더 기준)·`FRONTEND_ORIGIN` 만 — 그 밖은 403(원본은 `*`).
 - 기존 사용자 ID·비밀번호 해시는 데이터 연결과 접속 보호를 위해 내부적으로 유지한다. `TRADING_OWNER_USER_ID` 외 사용자의 기존 세션은
   `SessionStore.userId()` 가 null 로 돌려(HTTP·WS 공용 지점) 401·4401 이 된다 — 미설정이면 모든 세션. 사용자 응답의 자격증명 상태는 실제 서버 설정을 반영하고 비소유자에게 소유자 계좌를 노출하지 않는다.
 - 증권사 자격증명 등록 API는 없다(`PUT /api/kis/credentials`·`/toss-quote` 는 404). 설정 화면은 서버에서 관리하는 연결 상태를 표시한다.
