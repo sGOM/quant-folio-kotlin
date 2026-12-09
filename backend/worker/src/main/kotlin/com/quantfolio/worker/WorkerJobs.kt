@@ -29,7 +29,6 @@ import java.time.Clock
 import java.time.DayOfWeek
 import java.time.Duration
 import java.time.LocalDate
-import java.time.ZoneOffset
 
 /**
  * 배치 작업 본체(원본 `worker/tasks.py`). 스케줄은 [WorkerSchedule]. 각 작업은 결과 맵을 돌려주고,
@@ -51,7 +50,7 @@ class WorkerJobs(
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
 
-    /** 원본 `date.today()` — 컨테이너 UTC 날짜(보존, migration-notes #1 과 같은 성격). */
+    /** 오늘(KST). 원본은 `date.today()`(컨테이너 UTC 날짜)였다. */
     private fun kstToday() = MarketClock.todayKst(clock)
 
     private fun pct(ratio: Double) = pyFixed(ratio * 100, 0) + "%"
@@ -212,7 +211,7 @@ class WorkerJobs(
         val dFrom = dTo.minusDays(FILL_QUALITY_WINDOW_DAYS)
         val pairs = jdbc.query(
             "select distinct user_id, strategy_id from orders where strategy_id is not null and status in ('partial', 'filled') and created_at >= :f",
-            MapSqlParameterSource("f", Timestamp.from(dFrom.atStartOfDay().toInstant(ZoneOffset.UTC))),
+            MapSqlParameterSource("f", Timestamp.from(MarketClock.kstStart(dFrom))), // 리포트 구간(kstStart~kstEnd)과 같은 경계
         ) { rs, _ -> rs.getInt(1) to rs.getInt(2) }
         val alerted = mutableListOf<Int>()
         val proposed = mutableListOf<Int>()
@@ -278,7 +277,6 @@ class WorkerJobs(
     }
 
     private companion object {
-        const val FAILURE_ALERT_RATIO = 0.10
         const val FILL_QUALITY_WINDOW_DAYS = 90L
         const val BUYBACK_WINDOW_DAYS = 7L
     }
