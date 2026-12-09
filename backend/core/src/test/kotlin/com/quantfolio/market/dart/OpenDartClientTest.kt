@@ -104,4 +104,13 @@ class OpenDartClientTest {
         http.on({ it.url.endsWith("corpCode.xml") }) { HttpBytes(200, corpZip("<result></result>")) }
         assertThrows<SourceSchemaError> { client().corpCodeMap() }
     }
+
+    /** XXE 차단 — DOCTYPE 이 있으면 엔티티를 풀지 않고 스키마 오류로 거부한다. */
+    @Test
+    fun corpCodeMapRejectsDoctype() {
+        http.on({ it.url.endsWith("corpCode.xml") }) {
+            HttpBytes(200, corpZip("<!DOCTYPE result [<!ENTITY x \"5930\">]><result><list><corp_code>00126380</corp_code><stock_code>&x;</stock_code></list></result>"))
+        }
+        assertThrows<SourceSchemaError> { client().corpCodeMap() }
+    }
 }
