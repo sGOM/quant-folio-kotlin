@@ -4,8 +4,11 @@ import com.quantfolio.backtest.BacktestRunner
 import com.quantfolio.backtest.DeflatedSharpe
 import com.quantfolio.backtest.Pbo
 import com.quantfolio.common.MarketClock
+import com.quantfolio.common.RedisKeys
+import com.quantfolio.common.withRenewingLockOrElse
 import com.quantfolio.domain.backtest.Backtest
 import com.quantfolio.domain.backtest.BacktestRepository
+import com.quantfolio.domain.strategy.Strategy
 import com.quantfolio.domain.strategy.StrategyRepository
 import com.quantfolio.domain.user.User
 import com.quantfolio.web.api.ApiException
@@ -13,6 +16,7 @@ import com.quantfolio.web.api.owned
 import com.quantfolio.web.auth.CurrentUser
 import jakarta.validation.Valid
 import jakarta.validation.constraints.NotNull
+import org.springframework.data.redis.core.StringRedisTemplate
 import org.springframework.http.HttpStatus
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
@@ -22,6 +26,7 @@ import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.bind.annotation.RestController
 import java.math.BigDecimal
+import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 
@@ -49,6 +54,8 @@ class BacktestsController(
     private val backtests: BacktestRepository,
     private val runner: BacktestRunner,
     private val tx: org.springframework.transaction.support.TransactionTemplate,
+    private val redis: StringRedisTemplate,
+    private val clock: java.time.Clock,
 ) {
     private fun ownedBacktest(user: User, id: Int): Backtest {
         val bt = backtests.findById(id).orElse(null)
@@ -67,18 +74,25 @@ class BacktestsController(
         val strategy = strategies.owned(user, id)
         val start = req.periodStart!!
         val end = req.periodEnd!!
+        // 요청 스레드에서 동기로 돈다 — 같은 전략은 하나씩(중복 클릭이 같은 시행을 두 번 저장하지 않게).
+        return redis.withRenewingLockOrElse(RedisKeys.backtestLock(id), Duration.ofSeconds(RedisKeys.BACKTEST_LOCK_TTL_SECONDS), busy = {
+            throw ApiException(HttpStatus.CONFLICT, "이 전략의 백테스트가 이미 실행 중입니다. 끝난 뒤 다시 시도하세요.")
+        }) { runLocked(strategy, start, end) }
+    }
+
+    private fun runLocked(strategy: Strategy, start: LocalDate, end: LocalDate): BacktestOut {
         val result = runner.run(strategy.config, start, end)
         // 백테스트 행과 전략 상태 전환은 한 커밋(원본과 같음) — 따로면 상태 갱신 실패 시 저장된 실행이 500 으로 보이고 재시도가 DSR 시행 수를 부풀린다.
         val bt = tx.execute {
             val saved = backtests.saveAndFlush(
                 Backtest(
                     strategy.id!!, MarketClock.kstStart(start), MarketClock.kstEnd(end),
-                    num(result["total_return"]), num(result["mdd"]), num(result["sharpe"]), result,
+                    num(result["total_return"]), num(result["mdd"]), num(result["sharpe"]), result, createdAt = clock.instant(),
                 ),
             )
             strategies.markBacktested(strategy.id!!) // 실행 전에 읽은 엔티티를 save 하면 백테스트 도중의 이름·설정 수정을 덮는다
             saved
-        }!!
+        }
         return backtests.findById(bt.id!!).get().toOut()
     }
 

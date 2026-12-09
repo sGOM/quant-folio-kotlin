@@ -89,7 +89,11 @@ class OpenDartClient(
         }
         val mapping = linkedMapOf<String, String>()
         try {
-            val items = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(ByteArrayInputStream(xml)).getElementsByTagName("list")
+            val factory = DocumentBuilderFactory.newInstance().apply {
+                setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) // 외부 엔티티(XXE) 차단 — NewsFeeds 와 같다
+                isExpandEntityReferences = false
+            }
+            val items = factory.newDocumentBuilder().parse(ByteArrayInputStream(xml)).getElementsByTagName("list")
             for (i in 0 until items.length) {
                 val item = items.item(i) as Element
                 val stock = item.getElementsByTagName("stock_code").item(0)?.textContent?.trim().orEmpty()

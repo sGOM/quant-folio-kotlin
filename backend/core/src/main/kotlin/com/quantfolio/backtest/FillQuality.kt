@@ -89,7 +89,7 @@ object FillQuality {
                     continue
                 }
                 val fallback = !(o.decisionPrice != null && o.decisionPrice > 0)
-                val arrival = if (fallback) ct.also { fallbacks++ } else o.decisionPrice!!
+                val arrival = if (fallback) ct.also { fallbacks++ } else o.decisionPrice
                 val s = smap[o.symbol] ?: slipBase
                 val sBp = s * 1e4
                 val pBt = ct1 * (1.0 + d * s)
@@ -142,18 +142,58 @@ object FillQuality {
 }
 
 /**
+ * 체결 정합 리포트 맵([FillQuality.compute] 결과, API 응답 그대로)을 내부에서 읽는 타입 뷰 — 키 이름·캐스팅을 여기 한 곳에 모은다.
+ * 게이트·워커·캘리브레이션이 각자 `as? Map` 사슬로 읽으면 키 오타가 컴파일되고 조용히 null 이 된다.
+ */
+data class FillQualitySummary(
+    val nOrders: Int,
+    val minSample: Int?,
+    val nSymbolsNotLoaded: Int,
+    val m1Grade: String?,
+    val m3Grade: String?,
+    val m1N: Int,
+    val m1Mean: Double?,
+    val m1Median: Double?,
+    val backtestSlipBps: Double?,
+    val dragDiffPctPerYr: Double?,
+) {
+    companion object {
+        @Suppress("UNCHECKED_CAST")
+        private fun Map<String, Any?>?.sub(key: String) = this?.get(key) as? Map<String, Any?>
+        private fun Map<String, Any?>?.num(key: String) = this?.get(key) as? Number
+
+        fun of(report: Map<String, Any?>): FillQualitySummary {
+            val sample = report.sub("sample")
+            val grades = report.sub("grades")
+            val m1All = report.sub("m1_exec").sub("all")
+            return FillQualitySummary(
+                nOrders = sample.num("n_orders")?.toInt() ?: 0,
+                minSample = sample.num("min_sample")?.toInt(),
+                nSymbolsNotLoaded = sample.num("n_symbols_not_loaded")?.toInt() ?: 0,
+                m1Grade = grades?.get("m1_exec") as String?,
+                m3Grade = grades?.get("m3_total") as String?,
+                m1N = m1All.num("n")?.toInt() ?: 0,
+                m1Mean = m1All.num("mean")?.toDouble(),
+                m1Median = m1All.num("median")?.toDouble(),
+                backtestSlipBps = report.sub("assumptions").num("backtest_slip_bps")?.toDouble(),
+                dragDiffPctPerYr = report.sub("annualized_drag").num("drag_diff_pct_per_yr")?.toDouble(),
+            )
+        }
+    }
+}
+
+/**
  * 슬리피지 가정 되먹임 제안(원본 `slippage_calibration.py`). **제안만** 한다 — config 반영은 사람 승인 경로뿐.
  * 표본 부족·미미한 변화면 null, 1회 조정폭 ±maxStep 클램프, 대표값은 M1 중앙값.
  */
 object SlippageCalibration {
     data class Proposal(val currentBps: Double, val proposedBps: Double, val observedMedianBps: Double, val sampleSize: Int, val clamped: Boolean, val reason: String)
 
-    @Suppress("UNCHECKED_CAST")
     fun propose(report: Map<String, Any?>, minSample: Int = FillQuality.DEFAULT_MIN_SAMPLE, maxStepBps: Double = 3.0, minChangeBps: Double = 1.0): Proposal? {
-        val m1All = ((report["m1_exec"] as? Map<String, Any?>)?.get("all") as? Map<String, Any?>) ?: emptyMap()
-        val n = (m1All["n"] as? Number)?.toInt() ?: 0
-        val median = (m1All["median"] as? Number)?.toDouble()
-        val current = ((report["assumptions"] as? Map<String, Any?>)?.get("backtest_slip_bps") as? Number)?.toDouble() ?: FillQuality.DEFAULT_SLIP_BPS
+        val f = FillQualitySummary.of(report)
+        val n = f.m1N
+        val median = f.m1Median
+        val current = f.backtestSlipBps ?: FillQuality.DEFAULT_SLIP_BPS
         if (n < minSample || median == null) return null
         val low = current - maxStepBps
         val high = current + maxStepBps

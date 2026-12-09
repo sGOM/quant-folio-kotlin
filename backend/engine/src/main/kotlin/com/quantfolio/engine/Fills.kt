@@ -17,6 +17,7 @@ import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
 import java.math.BigDecimal
 import java.math.MathContext
+import java.time.Clock
 
 /**
  * 체결 반영의 단일 진입점(원본 `engine/fills.py`) — executor(주문 직후)와 reconcile(주기 재조회)이 같은 로직을 쓴다.
@@ -29,6 +30,7 @@ class Fills(
     private val orders: OrderRepository,
     private val alerts: AlertPublisher,
     private val jdbc: NamedParameterJdbcTemplate,
+    private val clock: Clock,
 ) {
     private val log = LoggerFactory.getLogger("engine.fills")
 
@@ -67,7 +69,8 @@ class Fills(
         val pos = positions.findByUserIdAndBrokerAccountKeyAndStrategyIdAndSymbol(order.userId, accountKey, order.strategyId, order.symbol)
         val fillQty = BigDecimal(qty)
         val positionQty = if (order.side == "buy") fillQty else fillQty.min(pos?.qty ?: BigDecimal.ZERO).max(BigDecimal.ZERO)
-        executions.save(Execution(orderId, order.strategyId, fillQty, price, accountPositionQty = positionQty))
+        // 체결 시각도 주입 시계로 — 일일 손익·실전 게이트가 같은 시계의 KST 당일 경계로 이 값을 거른다.
+        executions.save(Execution(orderId, order.strategyId, fillQty, price, executedAt = clock.instant(), accountPositionQty = positionQty))
         order.status = if (fullyFilled) OrderStatus.filled else OrderStatus.partial
         orders.save(order)
         var oversellWarning: String? = null
@@ -80,7 +83,12 @@ class Fills(
                 pos.qty = newQty
                 positions.save(pos)
             }
-        } else if (pos != null) {
+        } else if (pos == null) {
+            log.warn("포지션 없는 매도 체결 {}주 — 보유수량 반영 없음 user={} strategy={} symbol={}(정합 경쟁·이중 체결 의심)", fillQty, order.userId, order.strategyId, order.symbol)
+            if (order.strategyId != null) {
+                oversellWarning = "${order.symbol} 매도 체결 ${fillQty.toPlainString()}주를 기록했으나 이 전략·계좌의 포지션이 없어 보유수량에 반영하지 않았습니다(정합 경쟁 의심 — 확인 필요)."
+            }
+        } else {
             if (fillQty > pos.qty) {
                 log.warn("오버셀 감지: 매도 체결 {}주가 보유수량 {}주를 초과 — 0으로 클램프 user={} strategy={} symbol={}(정합 경쟁·이중 체결 의심)", fillQty, pos.qty, order.userId, order.strategyId, order.symbol)
                 if (order.strategyId != null) {

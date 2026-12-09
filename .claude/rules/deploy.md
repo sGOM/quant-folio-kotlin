@@ -27,7 +27,7 @@ paths:
 
 ## 함정
 
-- **이 PC 의 운영은 로컬 스택 `qf-paper`(복제 DB)다.** 원본 Python 스택(`quantfolio-*`)은 정지(`docker stop`)·볼륨 보존 상태이고 더 쓰지 않는다(2026-11-17 소유자 결정, 원격 배포·오프사이트 백업 없음).
+- **이 PC 의 운영은 로컬 스택 `qf-paper`(복제 DB)다.** 원본 Python 스택(`quantfolio-*`)은 정지(`docker stop`)·볼륨 보존 상태이고 더 쓰지 않는다(2026-11-17 소유자 결정, 원격 배포 없음). 백업은 볼륨 `db_backups` + 호스트 경로 사본(`BACKUP_COPY_HOST_DIR`, 기본 `./backups`, 2026-12-09).
   기동: `docker compose -p qf-paper -f docker-compose.yml -f docker-compose.paper.local.yml up -d`(`.env`(git 무시)의 `COMPOSE_PROJECT_NAME=qf-paper`·`COMPOSE_FILE` 이 자동 적용, 포트 DB 15432·Redis 16379·web 18000·화면 13000).
   시험 스택은 저장소 밖 사본에서 `-p qf-smoke`(포트는 `.env` 의 `DB_PORT`·`WEB_PORT`·`APP_PORT` 등).
   `.env` 없는 곳에서 `-p` 없이 띄우거나 `-p quantfolio`(compose 기본 `name`)를 주면 보존된 원본 볼륨 `quantfolio_pgdata` 를 물고 Flyway 가 원본 DB 를 마이그레이션(V6 은 되돌릴 수 없음)하며 live 전략을 복구한다 — `.env` 의 `COMPOSE_PROJECT_NAME` 은 `-p` 를 생략한 경우만 막는다(우선순위 `-p` > 환경변수 > `name:`). `-p quantfolio` 는 쓰지 않는다.
@@ -37,7 +37,7 @@ paths:
   e2e-smoke 는 회원가입이 없어 빈 DB 에 소유자(id 1) 행을 SQL 로 시드하고 `TRADING_OWNER_USER_ID=1` 로 맞춘다.
 - frontend 는 원본(`8a563702`)에서 시작했으며 의존성 보안 업데이트·주문 정합 알림·단일 소유자 설정 안내를 반영했다. Dockerfile 은 `npm ci`로 lockfile을 따르고 `next build` → `next start`(원본은 소스 마운트 dev 서버)다.
   화면 코드를 고치면 `docker compose build frontend` 가 필요하고, `NEXT_PUBLIC_API_BASE_URL` 은 빌드 인자라 바꿔도 재빌드 전엔 반영되지 않는다.
-- **Redis 에 매매 상태(MDD·트레일 고점·`rebalance:last`)가 있다** — compose 는 AOF + 볼륨 `redis_data`. AOF 를 켠 Redis 는 기존 `dump.rdb` 를 무시하고 빈 상태로 뜬다(2026-11-26 실측) — 볼륨을 바꿀 땐 cutover runbook 4단계의 `CONFIG SET appendonly yes` 이관을 거친다.
+- **Redis 에 매매 상태(트레일 고점·`rebalance:last`·레짐)가 있다** — MDD 킬스위치만 DB `rebalance_mdd_state` 에 사본이 있어 Redis 가 비면 엔진이 되살린다(90일 넘은 사본은 버림). compose 는 AOF + 볼륨 `redis_data`. AOF 를 켠 Redis 는 기존 `dump.rdb` 를 무시하고 빈 상태로 뜬다(2026-11-26 실측) — 볼륨을 바꿀 땐 cutover runbook 4단계의 `CONFIG SET appendonly yes` 이관을 거친다.
 - db·redis·caddy 이미지는 버전 태그로 고정하고 Testcontainers(`Containers.kt`)도 같은 태그 — `CodeRulesTest` 가 강제. 올릴 땐 `ALTER EXTENSION timescaledb UPDATE` 를 같은 작업에서.
 - Caddy 는 `X-Forwarded-Port` 를 넘겨야 한다(`Caddyfile` 의 `header_up X-Forwarded-Port {http.request.port}`). web(`forward-headers-strategy: native` = Tomcat RemoteIpValve)은 `X-Forwarded-Host` 의 포트를 버리고 Proto 가 있으면 80/443 으로 봐서, `APP_PORT=8080` 같은 비표준 포트에선 같은 출처 POST 가 CORS 403 이 된다(`ProxyHttpsTest`, e2e-smoke 가 8080 으로 지킨다).
 - 거래를 켜려면 `.env`에 확인한 소유자의 `TRADING_OWNER_USER_ID`를 넣고 web·engine을 함께 재기동한다(`env_file` 공유). 미설정은 거래 차단이며 원본 DB 사용자나 첫 가입자를 자동으로 선택하지 않는다.

@@ -106,7 +106,7 @@ class FillNoticeApplier(
         val accountKey = BrokerAccountKey.kisNotice(n.accountNo, props.kis.isPaperTrading) ?: return false
         val day = MarketClock.todayKst(clock)
         val start = Timestamp.from(MarketClock.kstStart(day))
-        val end = Timestamp.from(day.plusDays(1).atStartOfDay(MarketClock.KST).toInstant())
+        val end = Timestamp.from(MarketClock.kstStart(day.plusDays(1)))
         val p = mapOf("u" to userId, "a" to accountKey, "o" to n.odno, "s" to n.symbol, "side" to n.side, "start" to start, "end" to end)
         fun matchId() = jdbc.queryForList(
             """select id from orders where user_id = :u and broker_account_key = :a and kis_order_id = :o and symbol = :s
@@ -118,7 +118,7 @@ class FillNoticeApplier(
         val recent = Timestamp.from(clock.instant().minusSeconds(RedisKeys.ORDER_LOCK_TTL_SECONDS))
         fun inFlight() = jdbc.queryForObject(
             """select count(*) from orders where user_id = :u and broker_account_key = :a and symbol = :s and side = :side
-               and status = 'pending' and coalesce(trim(kis_order_id), '') = '' and created_at >= :start and created_at < :end
+               and status = 'pending' and ${OrderSql.NO_ORDER_NO} and created_at >= :start and created_at < :end
                and created_at >= :recent""",
             p + ("recent" to recent), Int::class.java,
         )!! > 0

@@ -6,7 +6,7 @@ import com.quantfolio.market.official.LocalSectorMap
 import com.quantfolio.market.official.MarketDataNotLoaded
 import com.quantfolio.market.official.SnapshotSource
 import com.quantfolio.market.ohlcv.LocalOhlcvCoverage
-import com.quantfolio.metrics.FactorInputs
+import com.quantfolio.metrics.LiveFactorInputs
 import com.quantfolio.metrics.TechIndicatorLoader
 import com.quantfolio.metrics.UniverseScores
 import org.springframework.beans.factory.annotation.Qualifier
@@ -25,17 +25,8 @@ class LocalMarketData(
     private val sectorMaps: LocalSectorMap,
     dart: DartFinancials,
 ) {
-    private val inputs = object : FactorInputs {
-        override fun qualityMetrics(codes: List<String>, asOf: LocalDate, useTtm: Boolean) = dart.metricsBySymbol(codes, asOf, useTtm, remote = false)
-        override fun peadSue(codes: List<String>, asOf: LocalDate, lookbackQ: Int): Map<String, Double> = throw MarketDataNotLoaded("unsupported_in_phase1", "pead")
-        override fun marketCaps(asOf: LocalDate): Map<String, Long> =
-            snapshots.marketCap(asOf, listOf("KOSPI", "KOSDAQ")).mapNotNull { r -> r.marketCap?.let { r.symbol to it } }.toMap()
-        override fun sectorMap(asOf: LocalDate) = sectorMaps.sectorMap(asOf)
-        override fun dartEnabled() = dart.enabled()
-    }
-
     /** 점수 계산(로컬 소스 전용). */
-    val scores = UniverseScores(snapshots, TechIndicatorLoader(prices), inputs, prices)
+    val scores = UniverseScores(snapshots, TechIndicatorLoader(prices), LiveFactorInputs(dart, snapshots, sectorMaps, remote = false), prices)
 
     /** 종목 → 업종(로컬 PIT 스냅샷). 없으면 [MarketDataNotLoaded]. */
     fun sectorMap(asOf: LocalDate): Map<String, String> = sectorMaps.sectorMap(asOf)

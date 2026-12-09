@@ -10,6 +10,7 @@ import com.quantfolio.domain.alert.AlertSeverity
 import com.quantfolio.domain.strategy.StrategyRepository
 import com.quantfolio.domain.strategy.StrategyStatus
 import com.quantfolio.domain.user.UserRepository
+import com.quantfolio.market.KrxHolidays
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.context.SmartLifecycle
@@ -42,6 +43,7 @@ class EngineRuntime(
     private val liveGate: LiveGateService,
     private val alerts: AlertPublisher,
     private val backupFreshness: BackupFreshness,
+    private val krxHolidays: KrxHolidays,
     private val redis: StringRedisTemplate,
     private val listeners: RedisMessageListenerContainer,
     private val props: QuantfolioProperties,
@@ -74,7 +76,23 @@ class EngineRuntime(
         loops += loop("engine-reconcile", 60) { reconcileOnce() }
         loops += loop("engine-fill-notice", 60) { syncNoticesGuarded() }
         // 백업 감시는 워커 밖에서(워커가 죽으면 워커 안 감시도 죽는다). 1시간 간격이라 KST 9시대에 하루 한 번 걸린다 — 원본은 09:00 배치.
-        loops += loop("engine-backup-watch", 3600) { if (MarketClock.nowKst(ctx.clock).hour == 9) backupFreshness.check() }
+        // 휴장일 목록 점검도 같은 시각에 — 목록은 사람이 매년 넣는다(KIS 모의는 휴장일 조회가 안 돼 이 목록이 유일한 사전 근거).
+        loops += loop("engine-backup-watch", 3600) {
+            if (MarketClock.nowKst(ctx.clock).hour == 9) {
+                checkHolidayList()
+                backupFreshness.check()
+            }
+        }
+    }
+
+    /** 휴장일 목록에 올해(12월이면 다음 해) 날짜가 없으면 warning — 빠지면 모의투자는 휴장일을 개장일로 판단한다. */
+    internal fun checkHolidayList() {
+        val year = krxHolidays.missingYear(MarketClock.todayKst(ctx.clock)) ?: return
+        alerts.publish(
+            null, 0, AlertSeverity.warning,
+            "KRX 휴장일 목록에 ${year}년 날짜가 없습니다 — KRX 휴장일 공지로 KRX_HOLIDAYS(quantfolio.market.krx-holidays)를 갱신하세요. 빠지면 모의투자는 휴장일을 개장일로 판단합니다.",
+            "krx_holidays_missing", dedupWindowHours = 20.0,
+        )
     }
 
     @Synchronized
@@ -172,7 +190,10 @@ class EngineRuntime(
 
     fun activeStrategies(): Set<Int> = runners.keys.toSet()
 
-    /** 실전은 기동 전에도 게이트를 본다 — 평가 실패도 보수적으로 차단. */
+    /**
+     * 실전은 기동 전에도 게이트를 본다 — 평가 실패도 보수적으로 차단. 게이트 차단·평가 실패는 critical 과 함께 DB 상태를 live 에서 내린다
+     * (web 이 시작 명령 때 live 로 바꿔 두어, 안 내리면 화면이 "실행 중"으로 남는다). 소유자가 아닌 사용자의 전략은 건드리지 않는다.
+     */
     private fun liveGateAllowsStart(sid: Int): Boolean {
         return try {
             val uid = strategies.findById(sid).map { it.userId }.orElse(null) ?: return false
@@ -185,9 +206,15 @@ class EngineRuntime(
             if (gate.passed) return true
             log.error("실전 게이트 차단 — 전략 {} 기동 거부: {}", sid, gate.reasons.joinToString("; "))
             alerts.publish(uid, sid, AlertSeverity.critical, "실전 게이트 차단 — 전략 $sid 기동 거부. 사유: ${gate.reasons.joinToString("; ")}", "live_gate_blocked")
+            strategies.markNotRunning(sid)
             false
         } catch (e: Exception) {
             log.error("실전 게이트 평가 실패 — 전략 {} 기동 보수적 차단", sid, e)
+            runCatching {
+                val uid = strategies.findById(sid).map { it.userId }.orElse(null)
+                alerts.publish(uid, sid, AlertSeverity.critical, "실전 게이트 평가 실패 — 전략 $sid 기동을 보수적으로 차단합니다: ${e.message ?: e.javaClass.simpleName}", "live_gate_blocked")
+                strategies.markNotRunning(sid)
+            }.onFailure { log.error("게이트 평가 실패 후속 처리 실패 — 전략 {}", sid, it) }
             false
         }
     }
@@ -202,9 +229,38 @@ class EngineRuntime(
         if (!liveGateAllowsStart(sid)) return
         val runner = if (strategies.findById(sid).map { it.config["type"] }.orElse(null) == "rebalance") RebalanceRunner(sid, ctx) else StrategyRunner(sid, ctx)
         val stop = CountDownLatch(1)
-        runners[sid] = stop to Thread.ofVirtual().name("runner-$sid").start { runner.run(stop) }
+        runners[sid] = stop to Thread.ofVirtual().name("runner-$sid").start { runRunner(sid, runner, stop) }
         redis.opsForSet().add(RedisKeys.ACTIVE_STRATEGIES, sid.toString())
         log.info("전략 {} start", sid)
+        syncFeeds()
+        syncNoticesGuarded()
+    }
+
+    /**
+     * 러너 스레드 본문. 정지 요청 없이 끝나면(적재 실패·예외) 운용 목록·활성 집합에서 빼고 DB 상태를 live 에서 내리고 critical — 남겨 두면 다시 시작해도
+     * "이미 운용 중"으로 무시되고 화면엔 보고 없는 "대기"만 남는다. 정지 요청으로 끝난 경우는 [stopStrategy] 가 정리한다.
+     * 정리는 락 밖에서 원자적 제거로 — [stopStrategy] 가 락을 쥔 채 이 스레드를 join 하므로 여기서 락을 기다리면 그 join 이 시간 초과까지 묶인다.
+     */
+    private fun runRunner(sid: Int, runner: BaseRunner, stop: CountDownLatch) {
+        val failure = try {
+            runner.run(stop)
+            null
+        } catch (e: Exception) {
+            e
+        }
+        if (stop.count == 0L) return
+        if (!runners.remove(sid, stop to Thread.currentThread())) return
+        redis.opsForSet().remove(RedisKeys.ACTIVE_STRATEGIES, sid.toString())
+        log.error("전략 {} 러너가 정지 요청 없이 종료 — 운용 목록에서 뺌", sid, failure)
+        strategies.markNotRunning(sid)
+        val uid = strategies.findById(sid).map { it.userId }.orElse(null)
+        val cause = failure?.let { "오류: ${it.message ?: it.javaClass.simpleName}" } ?: "전략·사용자·증권사 자격증명·주문 계좌를 확인하지 못함(엔진 로그 참조)"
+        alerts.publish(uid, sid, AlertSeverity.critical, "전략 $sid 러너가 시작 후 종료돼 매매하지 않습니다 — $cause. 원인을 고친 뒤 전략을 다시 시작하세요.", "runner_exited")
+        resyncFeeds()
+    }
+
+    @Synchronized
+    private fun resyncFeeds() {
         syncFeeds()
         syncNoticesGuarded()
     }
@@ -251,8 +307,10 @@ class EngineRuntime(
             realtime.shutdown()
             return
         }
-        // 종목 없는(리밸런싱만 운용) 사용자는 건드리지 않는다 — 원본은 symbol 이 없으면 그 사용자를 건너뛴다
-        for ((uid, t) in kisCredsByUser().filterValues { it.symbols.isNotEmpty() }) {
+        val desired = kisCredsByUser().filterValues { it.symbols.isNotEmpty() }
+        // 단일종목 전략이 없어진 사용자(리밸런싱만 남음 등)의 피드는 내린다 — 원본은 건너뛰어 이전 종목 구독이 남았다
+        (realtime.priceUsers() - desired.keys).forEach { realtime.removePrices(it) }
+        for ((uid, t) in desired) {
             runCatching { realtime.ensurePrices(uid, t.appKey, t.appSecret, t.symbols) }
                 .onFailure { log.error("PriceFeed ensure 실패 user={}", uid, it) }
         }

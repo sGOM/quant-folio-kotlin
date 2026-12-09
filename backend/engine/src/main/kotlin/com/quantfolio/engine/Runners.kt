@@ -201,7 +201,7 @@ abstract class BaseRunner(val strategyId: Int, protected val ctx: RunnerContext)
      * price_ticks 의 [start, end] 일봉(로컬만 — 외부 소스로 보충하지 않는다). [minBars] 보다 적으면 경고만 남기고 있는 만큼 돌려준다.
      * 거래일 누락을 막아야 하는 호출자(리밸런싱)는 먼저 `ctx.market.coverage.require` 로 확인한다.
      */
-    protected fun barsWithBackfill(symbol: String, start: Instant, end: Instant, minBars: Int, failLogLabel: String): List<Bar> {
+    protected fun localBars(symbol: String, start: Instant, end: Instant, minBars: Int, failLogLabel: String): List<Bar> {
         val bars = ctx.ticks.bars(symbol, start, end)
         if (bars.size < minBars) log.warn("{} {} 로컬 일봉 부족({}<{}) — 외부 보충 없음", symbol, failLogLabel, bars.size, minBars)
         return bars

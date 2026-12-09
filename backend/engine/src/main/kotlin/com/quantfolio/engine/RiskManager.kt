@@ -30,7 +30,10 @@ class RiskManager(
 
     private data class Aggregate(val qty: BigDecimal, val avgPrice: BigDecimal)
 
-    /** 매수: 관리종목·정리매매 차단 → max_position_size(계좌 합산 보유가치 대비) 안에서 수량 산정. */
+    /**
+     * 매수: 관리종목·정리매매 차단 → max_position_size(계좌 합산 보유 **원가** = 수량 × 평단 대비) 안에서 수량 산정.
+     * 시가가 아니라 원가다(원본 `risk.py:64` 같음) — 오른 종목은 한도 사용분이 시가보다 적게 잡힌다.
+     */
     fun evaluateBuy(userId: Int, strategyId: Int, symbol: String, price: BigDecimal, desiredCash: BigDecimal, accountKey: String): Decision {
         if (price.signum() <= 0) return Decision(false, 0, "유효하지 않은 가격")
         ManagementBlock.reason(master.latest(symbol), MarketClock.todayKst(clock))?.let { return Decision(false, 0, it) }
@@ -59,8 +62,8 @@ class RiskManager(
      * 회귀 보존: 전략 행이 있는데 daily_loss_limit 이 null 이면 계좌 게이트도 생략(원본 `_get_limit` 이 그 행을 골라 검사를 건너뛰던 동작).
      */
     fun checkDailyLoss(userId: Int, strategyId: Int, prices: Map<String, BigDecimal>, accountKey: String): Decision {
-        val common = limits(userId, "strategy_id is null").firstOrNull()
-        val strat = limits(userId, "strategy_id = :s", strategyId).firstOrNull()
+        val common = limits(userId, "strategy_id is null order by id").firstOrNull()
+        val strat = limits(userId, "strategy_id = :s order by id", strategyId).firstOrNull()
         val suppress = strat != null && strat.dailyLossLimit == null
         val commonLimit = common?.dailyLossLimit
         if (!suppress && commonLimit != null) {
@@ -148,9 +151,9 @@ class RiskManager(
         return false
     }
 
-    /** 전략 한도 우선, 없으면 사용자 공통(원본 `_get_limit`). */
+    /** 전략 한도 우선, 없으면 사용자 공통(원본 `_get_limit`). risk_limits 에 UNIQUE 가 없어 같은 범위 행이 여럿이면 id 가 작은 것(원본은 비결정적). */
     fun limit(userId: Int, strategyId: Int): RiskLimit? =
-        limits(userId, "(strategy_id = :s or strategy_id is null) order by strategy_id desc nulls last", strategyId).firstOrNull()
+        limits(userId, "(strategy_id = :s or strategy_id is null) order by strategy_id desc nulls last, id", strategyId).firstOrNull()
 
     private fun limits(userId: Int, where: String, strategyId: Int? = null): List<RiskLimit> = jdbc.query(
         "select id, user_id, strategy_id, max_position_size, daily_loss_limit, stop_loss_pct from risk_limits where user_id = :u and $where",

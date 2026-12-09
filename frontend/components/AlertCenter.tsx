@@ -30,12 +30,14 @@ const PAGE_SIZE = 50;
 /** 코드 → 사람이 읽을 라벨. */
 const CODE_LABEL: Record<string, string> = {
   runner_failures: "러너 연속 실패",
+  runner_exited: "러너 종료(매매 안 함)",
   mdd_kill: "MDD 킬스위치",
   pit_fallback: "PIT 유니버스 폴백",
   factor_outage: "팩터 조회 장애",
   fill_quality_drift: "체결 정합 이탈",
   slippage_calibration_proposed: "슬리피지 캘리브레이션 제안",
   ohlcv_ingest_failure_rate: "일봉 적재 실패율 초과",
+  snapshot_ingest_failure_rate: "야간 스냅샷 적재 실패율 초과",
   db_backup_failed: "DB 백업 실패",
   db_backup_stale: "DB 백업 신선도 초과",
   db_backup_s3_upload_failed: "DB 백업 오프사이트 업로드 실패",
@@ -53,6 +55,19 @@ const CODE_LABEL: Record<string, string> = {
   order_modified_externally: "주문 외부 정정",
   order_resolved_manually: "주문 수동 정리",
   order_resolve_rejected: "주문 수동 정리 거부",
+  oversell_clamped: "초과 매도 보정",
+  market_data_not_loaded: "시장데이터 미적재",
+  panic_overlay_unsupported: "패닉 오버레이 실거래 미지원",
+  krx_holidays_missing: "KRX 휴장일 목록 누락",
+  db_backup_copy_failed: "DB 백업 사본 복사 실패",
+  official_ingest_failure: "공식 일봉 적재 실패",
+  dividend_ingest_failure: "배당 적재 실패",
+  kis_master_outage: "KIS 종목마스터 적재 실패",
+  dart_backfill_failure: "OpenDART 재무 백필 실패",
+  buyback_collect_failure: "자사주 공시 수집 실패",
+  buyback_judge_pending: "자사주 공시 판정 보류",
+  news_ingest_failure: "뉴스 적재 실패",
+  monthly_data_review: "월간 데이터 점검",
 };
 
 /**

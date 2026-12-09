@@ -2,6 +2,7 @@ package com.quantfolio.worker
 
 import com.quantfolio.alert.AlertPublisher
 import com.quantfolio.backtest.FillQualityReport
+import com.quantfolio.backtest.FillQualitySummary
 import com.quantfolio.backtest.SlippageCalibration
 import com.quantfolio.common.MarketClock
 import com.quantfolio.common.RedisKeys
@@ -28,7 +29,6 @@ import java.time.Clock
 import java.time.DayOfWeek
 import java.time.Duration
 import java.time.LocalDate
-import java.time.ZoneOffset
 
 /**
  * 배치 작업 본체(원본 `worker/tasks.py`). 스케줄은 [WorkerSchedule]. 각 작업은 결과 맵을 돌려주고,
@@ -50,7 +50,7 @@ class WorkerJobs(
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
 
-    /** 원본 `date.today()` — 컨테이너 UTC 날짜(보존, migration-notes #1 과 같은 성격). */
+    /** 오늘(KST). 원본은 `date.today()`(컨테이너 UTC 날짜)였다. */
     private fun kstToday() = MarketClock.todayKst(clock)
 
     private fun pct(ratio: Double) = pyFixed(ratio * 100, 0) + "%"
@@ -206,13 +206,12 @@ class WorkerJobs(
      * 체결 정합 주간 점검(월 09:00): 최근 90일 체결이 있는 (사용자, 전략)마다 리포트를 다시 계산해 RED 면 critical,
      * RED 가 아니어도 캘리브레이션 제안이 있으면 warning. 표본 부족은 등급이 INSUFFICIENT 라 자연히 조용하다.
      */
-    @Suppress("UNCHECKED_CAST")
     fun checkFillQualityDrift(): Map<String, Any?> {
         val dTo = kstToday()
         val dFrom = dTo.minusDays(FILL_QUALITY_WINDOW_DAYS)
         val pairs = jdbc.query(
             "select distinct user_id, strategy_id from orders where strategy_id is not null and status in ('partial', 'filled') and created_at >= :f",
-            MapSqlParameterSource("f", Timestamp.from(dFrom.atStartOfDay().toInstant(ZoneOffset.UTC))),
+            MapSqlParameterSource("f", Timestamp.from(MarketClock.kstStart(dFrom))), // 리포트 구간(kstStart~kstEnd)과 같은 경계
         ) { rs, _ -> rs.getInt(1) to rs.getInt(2) }
         val alerted = mutableListOf<Int>()
         val proposed = mutableListOf<Int>()
@@ -223,15 +222,14 @@ class WorkerJobs(
                 log.warn("체결 정합 점검 실패(전략 {}): {}", strategyId, e.message)
                 continue
             }
-            val grades = report["grades"] as? Map<String, Any?> ?: emptyMap()
+            val f = FillQualitySummary.of(report)
             val proposal = SlippageCalibration.propose(report)
             val propTxt = proposal?.let { " 제안 slippage_bps=${pyFloat(it.proposedBps)}(실측 중앙값 ${pyFixed(it.observedMedianBps, 1)}bp, 표본 ${it.sampleSize})" } ?: ""
-            if (grades["m1_exec"] == "RED" || grades["m3_total"] == "RED") {
-                val m1Mean = ((report["m1_exec"] as? Map<String, Any?>)?.get("all") as? Map<String, Any?>)?.get("mean") as Double?
-                val assumption = (report["assumptions"] as? Map<String, Any?>)?.get("backtest_slip_bps") as Double?
-                val drag = (report["annualized_drag"] as? Map<String, Any?>)?.get("drag_diff_pct_per_yr") as Double?
-                val mean = m1Mean?.let { pyFloat(BigDecimal(it).setScale(1, RoundingMode.HALF_EVEN).toDouble()) } ?: "-"
-                val msg = "전략 $strategyId 체결 정합 이탈 — M1(실행 슬리피지)=${grades["m1_exec"]} M3(총 정합)=${grades["m3_total"]} 실측 ${mean}bp " +
+            if (f.m1Grade == "RED" || f.m3Grade == "RED") {
+                val assumption = f.backtestSlipBps
+                val drag = f.dragDiffPctPerYr
+                val mean = f.m1Mean?.let { pyFloat(BigDecimal(it).setScale(1, RoundingMode.HALF_EVEN).toDouble()) } ?: "-"
+                val msg = "전략 $strategyId 체결 정합 이탈 — M1(실행 슬리피지)=${f.m1Grade} M3(총 정합)=${f.m3Grade} 실측 ${mean}bp " +
                     "vs 가정 ${assumption?.let { pyFloat(it) } ?: "None"}bp(최근 ${FILL_QUALITY_WINDOW_DAYS}일" +
                     (drag?.let { ", 연환산 드래그차 ${pyFixed(it, 2)}%p/yr" } ?: "") + ").$propTxt"
                 alerts.publish(userId, strategyId, AlertSeverity.critical, msg, "fill_quality_drift")
@@ -279,7 +277,6 @@ class WorkerJobs(
     }
 
     private companion object {
-        const val FAILURE_ALERT_RATIO = 0.10
         const val FILL_QUALITY_WINDOW_DAYS = 90L
         const val BUYBACK_WINDOW_DAYS = 7L
     }

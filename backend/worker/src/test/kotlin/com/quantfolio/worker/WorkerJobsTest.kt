@@ -50,7 +50,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-@SpringBootTest(properties = ["quantfolio.scheduling.enabled=false", "quantfolio.backup-dir=build/test-backups"])
+@SpringBootTest(properties = ["quantfolio.scheduling.enabled=false", "quantfolio.backup-dir=build/test-backups", "quantfolio.backup-copy-dir=build/test-backups-copy"])
 @Import(ContainersConfig::class)
 class WorkerJobsTest(
     @Autowired private val jobs: WorkerJobs,
@@ -244,14 +244,20 @@ class WorkerJobsTest(
     fun backupWritesGzipPrunesAndRecordsSuccess() {
         val dir = Path.of("build/test-backups")
         dir.toFile().deleteRecursively() // 이전 실행 잔여 백업이 보존기한을 넘기면 함께 정리돼 removed 가 달라진다
+        Path.of("build/test-backups-copy").toFile().deleteRecursively()
         Files.createDirectories(dir)
         val stale = Files.writeString(dir.resolve("quant_20000101_000000.sql.gz"), "old")
         Files.setLastModifiedTime(stale, FileTime.from(Instant.now().minus(15, ChronoUnit.DAYS)))
-        backup.dumper = Dumper { _, out -> out.write("-- dump".toByteArray()) }
+        // 실제 pg_dump 처럼 완료 표식 뒤에 줄이 더 붙고, 표식이 청크 경계를 넘는 크기
+        val dump = "x".repeat(100_000) + "\n--\n-- PostgreSQL database dump complete\n--\n\n" + "y".repeat(200) + "\n"
+        backup.dumper = Dumper { _, out -> out.write(dump.toByteArray()) }
         val r = backup.backup()
         assertEquals(true, r["ok"])
         val path = Path.of(r["path"] as String)
-        assertEquals("-- dump", GZIPInputStream(Files.newInputStream(path)).use { String(it.readAllBytes()) })
+        assertEquals(dump, GZIPInputStream(Files.newInputStream(path)).use { String(it.readAllBytes()) })
+        // 볼륨과 다른 경로의 사본 — 같은 바이트
+        assertTrue(r["copy"].toString().contains("test-backups-copy"))
+        assertTrue(Files.readAllBytes(path).contentEquals(Files.readAllBytes(Path.of(r["copy"] as String))))
         assertEquals(listOf("quant_20000101_000000.sql.gz"), r["removed"])
         assertTrue(redis.opsForValue().get(RedisKeys.BACKUP_LAST_SUCCESS)!!.contains("+09:00"))
         assertEquals(true, freshness.check()["ok"])
@@ -261,6 +267,13 @@ class WorkerJobsTest(
         assertEquals(false, failed["ok"])
         assertEquals("야간 DB 백업 실패: pg_dump 종료코드 1: denied", latest("db_backup_failed")!!.message)
         assertTrue(Files.list(dir).use { s -> s.noneMatch { it.toString().endsWith(".tmp") } })
+
+        // 잘린 덤프(완료 표식 없음)는 백업으로 남기지 않는다
+        val before = Files.list(dir).use { it.count() }
+        backup.dumper = Dumper { _, out -> out.write("x".repeat(100_000).toByteArray()) }
+        assertEquals(false, backup.backup()["ok"])
+        assertEquals("야간 DB 백업 실패: 백업 검증 실패 — 덤프 완료 표식 없음(잘린 덤프)", latest("db_backup_failed")!!.message)
+        assertEquals(before, Files.list(dir).use { it.count() })
 
         redis.delete(RedisKeys.BACKUP_LAST_SUCCESS)
         assertEquals(false, freshness.check()["ok"])

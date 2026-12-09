@@ -169,6 +169,8 @@ class KisRealtime(
         }
     }
 
+    fun priceUsers(): Set<Int> = priceFeeds.keys.toSet()
+
     fun noticeUsers(): Set<Int> = noticeFeeds.keys.toSet()
 
     /** 체결통보 구독(계좌 전체 1구독). HTS ID(secrets/hts_id.txt) 미설정이면 no-op. */

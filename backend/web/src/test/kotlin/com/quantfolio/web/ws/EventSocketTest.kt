@@ -28,6 +28,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @Import(ContainersConfig::class)
@@ -49,11 +50,32 @@ class EventSocketTest(
         override fun afterConnectionClosed(session: WebSocketSession, status: CloseStatus) { closed.complete(status) }
     }
 
-    private fun connect(cookie: String?): Pair<WebSocketSession, Recorder> {
+    private fun connect(cookie: String?, extra: Map<String, String> = emptyMap()): Pair<WebSocketSession, Recorder> {
         val r = Recorder()
-        val headers = WebSocketHttpHeaders().apply { cookie?.let { add("Cookie", "$SESSION_COOKIE=$it") } }
+        val headers = WebSocketHttpHeaders().apply {
+            cookie?.let { add("Cookie", "$SESSION_COOKIE=$it") }
+            extra.forEach { (k, v) -> add(k, v) }
+        }
         val s = StandardWebSocketClient().execute(r, headers, URI("ws://localhost:$port/ws")).get(5, TimeUnit.SECONDS)
         return s to r
+    }
+
+    /** 교차 출처 핸드셰이크는 거부, 프록시 뒤 같은 출처(Caddy 가 붙이는 forwarded 헤더)와 프론트 오리진은 허용. */
+    @Test
+    fun crossOriginHandshakeIsRejected() {
+        val u = user()
+        willReturn(u.id).given(props).tradingOwnerUserId
+        val sid = sessions.create(u.id!!)
+        assertFailsWith<java.util.concurrent.ExecutionException> { connect(sid, mapOf("Origin" to "http://localhost:9999")) }
+        val proxied = mapOf("Origin" to "https://10.8.0.1", "X-Forwarded-Proto" to "https", "X-Forwarded-Host" to "10.8.0.1")
+        for (h in listOf(proxied, mapOf("Origin" to props.frontendOrigin))) {
+            val (s, rec) = connect(sid, h)
+            try {
+                assertEquals("""{"type":"connected","user_id":${u.id}}""", rec.messages.poll(5, TimeUnit.SECONDS), h.toString())
+            } finally {
+                s.close()
+            }
+        }
     }
 
     @Test
@@ -86,5 +108,18 @@ class EventSocketTest(
         } finally {
             session.close()
         }
+    }
+
+    @Test
+    fun loggedOutSessionStopsRelayingAndClosesWith4401() {
+        val u = user()
+        willReturn(u.id).given(props).tradingOwnerUserId
+        val sid = sessions.create(u.id!!)
+        val (_, rec) = connect(sid)
+        assertEquals("""{"type":"connected","user_id":${u.id}}""", rec.messages.poll(5, TimeUnit.SECONDS))
+        sessions.destroy(sid) // 로그아웃
+        redis.convertAndSend(RedisKeys.engineEvents(u.id!!), """{"type": "order", "symbol": "005930"}""")
+        assertEquals(4401, rec.closed.get(5, TimeUnit.SECONDS).code)
+        assertEquals(null, rec.messages.poll(100, TimeUnit.MILLISECONDS))
     }
 }

@@ -39,6 +39,7 @@ DART 재무는 저장 판본의 접수일(`dart_financials.rcept_dt`, 정정되�
 상장폐지는 그날 가격이 ffill 한도(`delisting_gap_days`)를 넘겨 결측이면 현금화한다 — 재개 여부를 묻지 않는다(#10 수정, 원본 `lastValid` 는 패널 전체를 봤다). 정답지 4개 시나리오는 그 분기일(2024-05-20) 전까지만 대조한다.
 수정주가는 최신 인자 기준이라 **가격 수준**은 미래 분할을 반영한다(원본 네이버와 같음) — 두 날의 비율만 쓰면 무관하다(`PriceUnits`).
 교란 테스트는 대부분 cut 이후 값을 **배율로만** 바꾼다 — 결측 패턴에 기대는 판정은 `missingRunResumingAfterCutDoesNotChangePast` 처럼 결측 자체를 교란하는 테스트를 따로 둔다.
+일봉(`price_ticks`)은 UTC 자정 시각에 저장된다 — 날짜 구간은 `MarketClock.kstStart`/`kstEnd` 로 잡는다(끝을 UTC 다음 날 00:00 으로 `<=` 하면 다음 날 봉이 섞인다, 2026-12-08 `LocalPriceHistory` 실제 결함).
 백테스트 엔진을 고치면 `PortfolioLookaheadTest`(cut 이후 교란 → cut 까지 결과 동일)가 반드시 초록이어야 한다.
 
 ## 계산부와 조회부 분리

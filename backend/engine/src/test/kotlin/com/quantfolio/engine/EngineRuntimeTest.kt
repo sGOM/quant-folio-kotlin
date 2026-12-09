@@ -1,5 +1,6 @@
 package com.quantfolio.engine
 
+import com.quantfolio.broker.BrokerCredentials
 import com.quantfolio.common.QuantfolioProperties
 import com.quantfolio.common.RedisKeys
 import com.quantfolio.domain.alert.AlertRepository
@@ -8,7 +9,9 @@ import com.quantfolio.domain.strategy.StrategyRepository
 import com.quantfolio.domain.strategy.StrategyStatus
 import com.quantfolio.domain.user.User
 import com.quantfolio.domain.user.UserRepository
+import com.quantfolio.market.MarketCalendar
 import com.quantfolio.test.ContainersConfig
+import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.mockito.ArgumentMatchers.any
 import org.mockito.ArgumentMatchers.anyInt
@@ -43,6 +46,63 @@ class EngineRuntimeTest(
 ) {
     @MockitoBean lateinit var reconciler: Reconciler
     @MockitoSpyBean lateinit var props: QuantfolioProperties
+    @MockitoSpyBean lateinit var brokers: BrokerCredentials
+    @MockitoBean lateinit var realtime: KisRealtime // 실제 KIS WS 에 붙지 않게
+    @MockitoBean lateinit var calendar: MarketCalendar // 기본 false = 장 마감 — 살아 있는 러너가 틱에서 아무것도 하지 않는다
+    @MockitoBean lateinit var krxHolidays: com.quantfolio.market.KrxHolidays // 연도 판정은 core 테스트 — 여기선 알림 경로만
+
+    private fun anyUser(): User = any(User::class.java) ?: User(email = "", passwordHash = "")
+
+    /** 러너가 적재에 성공해 살아 있게 — 테스트 환경엔 증권사 자격증명이 없다. 거래 소유자 검사는 실제 구현 그대로. */
+    @BeforeEach
+    fun stubs() {
+        willReturn(true).given(brokers).has(anyUser())
+        willReturn(RunnersTest.Broker()).given(brokers).forUser(anyUser())
+    }
+
+    @Test
+    fun priceFeedIsRemovedWhenOnlyRebalanceStrategiesRemain() {
+        val uid = users.save(User(email = "${UUID.randomUUID()}@t.dev", passwordHash = "x")).id!!
+        willReturn(uid).given(props).tradingOwnerUserId
+        willReturn(com.quantfolio.broker.ResolvedCredentials("kis", "k", "s", null)).given(brokers).resolve(anyUser())
+        val single = strategies.save(Strategy(uid, "single", config = mapOf("type" to "rsi", "symbol" to "005930"))).id!!
+        val rebal = strategies.save(Strategy(uid, "rebal", config = mapOf("type" to "rebalance", "universe" to listOf("000660")))).id!!
+        try {
+            runtime.startStrategy(single)
+            runtime.startStrategy(rebal)
+            verify(realtime, org.mockito.Mockito.atLeastOnce()).ensurePrices(uid, "k", "s", setOf("005930"))
+            willReturn(setOf(uid)).given(realtime).priceUsers()
+            runtime.stopStrategy(single) // 리밸런싱만 남음 — 005930 시세 구독을 남기지 않는다
+            verify(realtime).removePrices(uid)
+        } finally {
+            runtime.stopStrategy(single)
+            runtime.stopStrategy(rebal)
+        }
+    }
+
+    @Test
+    fun runnerThatEndsOnItsOwnIsDroppedWithCriticalAndCanStartAgain() {
+        val uid = users.save(User(email = "${UUID.randomUUID()}@t.dev", passwordHash = "x")).id!!
+        willReturn(uid).given(props).tradingOwnerUserId
+        val sid = strategies.save(Strategy(uid, "s", config = mapOf("type" to "rsi", "symbol" to "005930"), status = StrategyStatus.live)).id!!
+        willReturn(false).given(brokers).has(anyUser()) // 적재 실패 → 러너가 곧바로 끝난다
+        try {
+            runtime.startStrategy(sid)
+            fun exitedAlert() = alerts.findAll().any { it.strategyId == sid && it.code == "runner_exited" && it.severity == com.quantfolio.domain.alert.AlertSeverity.critical }
+            val deadline = System.currentTimeMillis() + 5_000
+            while (!exitedAlert() && System.currentTimeMillis() < deadline) Thread.sleep(20) // 알림은 목록에서 뺀 뒤에 남는다
+            assertTrue(exitedAlert())
+            assertFalse(sid in runtime.activeStrategies())
+            assertEquals(false, redis.opsForSet().isMember(RedisKeys.ACTIVE_STRATEGIES, sid.toString()))
+            assertEquals(StrategyStatus.backtested, strategies.findById(sid).get().status) // 화면이 "실행 중"으로 남지 않게
+            willReturn(true).given(brokers).has(anyUser())
+            runtime.startStrategy(sid) // 끝난 러너에 막혀 무시되지 않는다
+            assertTrue(sid in runtime.activeStrategies())
+        } finally {
+            runtime.stopStrategy(sid)
+        }
+        assertTrue(alerts.findAll().count { it.strategyId == sid && it.code == "runner_exited" } == 1) // 정지로 끝난 러너는 알리지 않는다
+    }
 
     @Test
     fun testsNeverAutostartTheEngine() {
@@ -58,6 +118,7 @@ class EngineRuntimeTest(
             runtime.recover()
             assertFalse(sid in runtime.activeStrategies())
             assertEquals(false, redis.opsForSet().isMember(RedisKeys.ACTIVE_STRATEGIES, sid.toString()))
+            assertEquals(StrategyStatus.live, strategies.findById(sid).get().status) // 소유자가 아닌 사용자의 데이터는 건드리지 않는다
         } finally {
             runtime.stopStrategy(sid)
             strategies.deleteById(sid)
@@ -138,11 +199,12 @@ class EngineRuntimeTest(
     fun tossStrategyCannotStartWithPaperKisSettings() {
         val uid = users.save(User(email = "${UUID.randomUUID()}@t.dev", passwordHash = "x", broker = "toss")).id!!
         willReturn(uid).given(props).tradingOwnerUserId
-        val sid = strategies.save(Strategy(uid, "toss", config = mapOf("type" to "rsi", "symbol" to "005930"))).id!!
+        val sid = strategies.save(Strategy(uid, "toss", config = mapOf("type" to "rsi", "symbol" to "005930"), status = StrategyStatus.live)).id!!
         try {
             runtime.startStrategy(sid)
             assertFalse(sid in runtime.activeStrategies())
             assertTrue(alerts.findAll().any { it.strategyId == sid && it.code == "live_gate_blocked" })
+            assertEquals(StrategyStatus.backtested, strategies.findById(sid).get().status)
         } finally { runtime.stopStrategy(sid) }
     }
 
@@ -154,6 +216,22 @@ class EngineRuntimeTest(
         val a = alerts.findAll().filter { it.userId == null && it.code == "runner_failures" }
         assertEquals(1, a.size)
         assertEquals("체결 재조회 루프 연속 3회 실패 — 미체결 주문이 정합되지 않고 있을 수 있음. 마지막 원인: 2건 체결 정합 오류(개별 주문/사용자 단위)", a.single().message)
+    }
+
+    /** 휴장일 목록에 해당 연도가 없으면 전역 warning 1건(20시간 dedup), 있으면 알림 없음. */
+    @Test
+    fun missingHolidayYearAlertsOnce() {
+        fun holidayAlerts() = alerts.findAll().filter { it.userId == null && it.code == "krx_holidays_missing" }
+        holidayAlerts().forEach { alerts.delete(it) }
+        given(krxHolidays.missingYear(any(java.time.LocalDate::class.java) ?: java.time.LocalDate.MIN)).willReturn(null)
+        runtime.checkHolidayList()
+        assertTrue(holidayAlerts().isEmpty())
+        given(krxHolidays.missingYear(any(java.time.LocalDate::class.java) ?: java.time.LocalDate.MIN)).willReturn(2028)
+        repeat(2) { runtime.checkHolidayList() }
+        val a = holidayAlerts()
+        assertEquals(1, a.size)
+        assertEquals(com.quantfolio.domain.alert.AlertSeverity.warning, a.single().severity)
+        assertTrue("2028년" in a.single().message)
     }
 
     /** 수용 기준 7: 재기동 시 DB 의 live 전략 복구 + heartbeat 키. */

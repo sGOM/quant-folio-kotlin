@@ -20,6 +20,17 @@ object Rebalance {
     const val INVERSE_VOL_MIN_WEIGHT = 0.005
     const val INVERSE_VOL_MAX_WEIGHT = 0.15
 
+    private val REGIME_INDEX = mapOf("KOSPI" to "1001", "KOSDAQ" to "2001")
+
+    /** 1단계 공식 경로에 입력이 없는 팩터(pead: 공시 달력) — 가중치를 주면 실행하지 않는다. */
+    private val UNSUPPORTED_FACTORS = listOf("pead")
+
+    /** 레짐 필터(`regime_filter.index`)의 기준지수 코드. 모르는 값은 KOSPI. */
+    fun regimeIndexCode(regimeFilter: Map<String, Any?>): String = REGIME_INDEX[Cfg.get(regimeFilter, "index", "KOSPI")] ?: "1001"
+
+    /** 가중치 > 0 인 미지원 팩터(없으면 null). 백테스트는 입력 오류, 엔진은 미적재로 멈춘다. */
+    fun unsupportedFactor(weights: Map<String, Double>): String? = UNSUPPORTED_FACTORS.firstOrNull { (weights[it] ?: 0.0) > 0 }
+
     private fun realizedVolAnn(close: Series, window: Int): Double? {
         val logRet = (close / close.shift(1)).map { ln(it) }.dropNa()
         if (logRet.size < window || window < 2) return null
@@ -129,7 +140,7 @@ object Rebalance {
                 if (Cfg.truthy(gate)) cands = cands.filter { passesVolGate(priceHistory[it.first], gate!!) }
                 selection["min_score"]?.let { min -> cands = cands.filter { it.second >= Cfg.num(min) } }
                 ranked = cands.sortedByDescending { it.second }.take(topN)
-                ranked!!.map { it.first }
+                ranked.map { it.first }
             }
             "custom" -> {
                 val rule = mapOf("type" to "custom", "entry" to selection["entry"], "exit" to selection["exit"])
@@ -150,7 +161,7 @@ object Rebalance {
             }.sortedByDescending { it.second }.take(topN).map { it.first }
         }
         if (selected.isEmpty()) return emptyMap()
-        if (weighting == "score" && ranked != null) return rankWeighted(ranked!!)
+        if (weighting == "score" && ranked != null) return rankWeighted(ranked)
         if (weighting == "inverse_vol") {
             val v = vols ?: selected.associateWith { s -> priceHistory[s]?.let { MetricsCommon.computeVolAnn(it.dropNa().tail(253)) } }
             return inverseVol(v, selected)

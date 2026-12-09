@@ -29,7 +29,7 @@ paths:
 ## 매핑 규칙
 
 - FK 는 연관관계 대신 `Int` id 컬럼. 필요할 때 리포지토리로 조회한다(지연 로딩 함정 회피).
-- `createdAt` 은 생성자 기본값 `Instant.now()` — `@CreationTimestamp` 는 명시한 값을 덮어써서 쓰지 않는다.
+- `createdAt` 은 생성자 기본값 `Instant.now()` — `@CreationTimestamp` 는 명시한 값을 덮어써서 쓰지 않는다. 날짜 경계로 다시 거르는 값(주문 `createdAt`·체결 `executedAt`·백테스트 `createdAt`)은 저장하는 쪽이 주입 `Clock` 으로 넘긴다.
 
 ## 함정
 

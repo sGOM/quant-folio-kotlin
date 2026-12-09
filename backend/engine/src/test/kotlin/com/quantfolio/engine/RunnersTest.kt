@@ -338,6 +338,39 @@ class RunnersTest(
         val sell = ordersOf(sid).single { it.side == "sell" }
         assertTrue(sell.idempotencyKey.endsWith(":mdd"))
         assertTrue(redis.opsForValue().get(RedisKeys.mddState(sid, TEST_KIS_ACCOUNT_KEY))!!.contains("\"killed\": true"))
+        assertTrue(mddRow(sid)!!.contains("\"killed\": true")) // DB 사본도 같은 값
+    }
+
+    private fun mddRow(sid: Int): String? = ctx.jdbc.queryForList(
+        "select state from rebalance_mdd_state where strategy_id = :s and broker_account_key = :a",
+        mapOf("s" to sid, "a" to TEST_KIS_ACCOUNT_KEY), String::class.java,
+    ).firstOrNull()
+
+    /** Redis 가 비워져도(볼륨 유실·FLUSH) 쿨다운 중 킬스위치가 풀리지 않는다 — DB 사본에서 되살린다. 90일 넘은 사본은 Redis TTL 처럼 버린다. */
+    @Test
+    fun mddKillSurvivesRedisLossViaDbCopy() {
+        val codes = listOf(sym())
+        seed(codes[0], 30) { 1000.0 }
+        val cfg = rebalCfg(codes, mapOf("capital" to 100_000, "initial_fill_immediate" to true, "risk_layer" to mapOf("mdd_kill_pct" to 0.1, "mdd_rearm_days" to 5)))
+        val (_, sid) = strategy(cfg)
+        val killed = """{"hwm": 200000.0, "killed": true, "kill_date": "${MarketClock.todayKst(ctx.clock)}", "rearm_pending": false}"""
+        ctx.jdbc.update(
+            "insert into rebalance_mdd_state values (:s, :a, :st, now())",
+            mapOf("s" to sid, "a" to TEST_KIS_ACCOUNT_KEY, "st" to killed),
+        )
+        val key = RedisKeys.mddState(sid, TEST_KIS_ACCOUNT_KEY)
+        redis.delete(key)
+        rebal(sid).tickOnce()
+        assertTrue(ordersOf(sid).none { it.side == "buy" }) // 킬 상태라 콜드스타트 매수를 하지 않는다
+        assertTrue(redis.opsForValue().get(key)!!.contains("\"killed\": true"))
+
+        val (_, fresh) = strategy(cfg)
+        ctx.jdbc.update(
+            "insert into rebalance_mdd_state values (:s, :a, :st, now() - interval '91 days')",
+            mapOf("s" to fresh, "a" to TEST_KIS_ACCOUNT_KEY, "st" to killed),
+        )
+        rebal(fresh).tickOnce()
+        assertTrue(redis.opsForValue().get(RedisKeys.mddState(fresh, TEST_KIS_ACCOUNT_KEY))!!.contains("\"killed\": false"))
     }
 
     @Test
@@ -807,6 +840,33 @@ class RunnersTest(
         val r2 = StrategyRunner(sid, at(10, 31)).also { assertTrue(it.load()) }
         r2.tickOnce()
         assertEquals(2, gapAlerts(sid).size)
+    }
+
+    /** 시각을 옮길 수 있는 시계 — 러너 하나가 날짜를 넘겨 사는 경우. */
+    private class MovableClock(var now: java.time.Instant) : java.time.Clock() {
+        override fun getZone(): java.time.ZoneId = ZoneOffset.UTC
+        override fun withZone(zone: java.time.ZoneId?) = this
+        override fun instant() = now
+    }
+
+    @Test
+    fun `strategy reseeds history when the KST day changes`() {
+        val code = sym()
+        val d0 = today
+        val days = generateSequence(d0.minusDays(1)) { it.minusDays(1) }.take(10).toList().reversed()
+        ticks.upsert(code, days.map { Bar(it.atStartOfDay().toInstant(ZoneOffset.UTC), 900.0, 900.0, 900.0, 900.0, 10) })
+        val (_, sid) = strategy(entryCfg(code))
+        redis.opsForValue().set(RedisKeys.price(code), "900")
+        val clock = MovableClock(ZonedDateTime.of(d0, java.time.LocalTime.of(10, 31), MarketClock.KST).toInstant())
+        val r = StrategyRunner(sid, ctx.copy(clock = clock)).also { assertTrue(it.load()) }
+        r.tickOnce()
+        assertTrue(ordersOf(sid).isEmpty())
+        // d0 장 마감 종가 1100 이 적재되고 다음 날이 됐다 — 전날 봉이 이미 1000 위라 진입 "돌파"가 아니다
+        ticks.upsert(code, listOf(Bar(d0.atStartOfDay().toInstant(ZoneOffset.UTC), 1100.0, 1100.0, 1100.0, 1100.0, 10)))
+        redis.opsForValue().set(RedisKeys.price(code), "1100")
+        clock.now = ZonedDateTime.of(d0.plusDays(1), java.time.LocalTime.of(10, 31), MarketClock.KST).toInstant()
+        r.tickOnce()
+        assertTrue(ordersOf(sid).isEmpty(), "기동 날의 시드에 머물면 d0 봉이 빠져 900 → 1100 돌파로 오인해 매수한다")
     }
 
     @Test

@@ -595,4 +595,15 @@ class OrderExecutorTest(
         assertEquals(0, BigDecimal.ZERO.compareTo(p2.avgPrice))
         assertEquals("000660 매도 체결 5주가 보유수량 2.0000주를 초과해 포지션을 0으로 클램프했습니다(정합 경쟁 의심 — 확인 필요).", alerts.findAll().single { it.code == "oversell_clamped" && it.strategyId == sid }.message)
     }
+
+    @Test
+    fun sellWithoutPositionIsRecordedWithWarning() {
+        val (uid, sid) = setup()
+        run(FakeBroker(execution = { Fill(2, BigDecimal("50000"), true) }), uid, sid, "sell", 2, symbol = "035720")
+        assertEquals(listOf(BigDecimal("0.0000")), executions.findAll().filter { it.strategyId == sid }.map { it.accountPositionQty })
+        assertEquals(
+            "035720 매도 체결 2주를 기록했으나 이 전략·계좌의 포지션이 없어 보유수량에 반영하지 않았습니다(정합 경쟁 의심 — 확인 필요).",
+            alerts.findAll().single { it.code == "oversell_clamped" && it.strategyId == sid }.message,
+        )
+    }
 }

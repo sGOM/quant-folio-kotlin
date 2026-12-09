@@ -17,11 +17,13 @@ paths:
 - DB 적재는 **자체 트랜잭션(REQUIRES_NEW)** — 호출자(체결 기록 등) 롤백에 알림이 휩쓸리지도, 알림 실패가 체결을 롤백시키지도 않는다.
 - 상태형 경보(매 주기 재발하는 것)는 **dedup 창**을 준다. 값은 원본 값 그대로다(코드 주석) — 바꾸면 알림 피로/누락이 생긴다.
 - 전역 알림은 `user_id = null`, `strategy_id = 0`. `alerts.user_id` 는 users FK 라 임의 id 로는 적재가 실패한다.
+- 새 알림 코드는 프론트 `AlertCenter.CODE_LABEL`·`api.ts AlertCode` 에도 넣는다 — 없으면 화면엔 "엔진 알림"뿐이다(`CodeRulesTest.alertCodesHaveFrontendLabels`, 2026-12-09 12개 누락 발견).
 - 이벤트 페이로드는 원본 `json.dumps` 문자열 그대로(`pyJsonDumps`, ensure_ascii) — 엔진·프론트가 같은 채널을 공유.
 
 ## 함정
 
 - 백업의 DB 비밀번호는 `PGPASSWORD` 로만(명령 인자는 프로세스 목록에 보인다).
+- 백업은 끝까지 풀어 pg_dump 완료 표식(`-- PostgreSQL database dump complete`)을 확인한 뒤에만 성공이다 — 표식 뒤에 줄이 붙는 버전이 있어 마지막 줄이 아니라 꼬리 구간에서 찾는다.
 - 백업 신선도 감시(`BackupFreshness`)는 **엔진** 루프에서 KST 9시대에 돈다 — 워커를 감시하는 일을 워커 안에 두지 않는다.
 - 뉴스 XML 은 DOCTYPE 금지(XXE). 원본 의미: XML 이 엔티티를 풀고 HTML unescape 가 한 번 더 — "고치지" 말 것.
 - **공식 일일 적재는 30분마다 반복**(KRX Open API 공개 시각 미실측). 멱등은 원장에 맡긴다 — "목표일 끝났으면 skip" 을

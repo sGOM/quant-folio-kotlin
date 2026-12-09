@@ -30,12 +30,12 @@ paths:
 
 | 규칙 | 위치 | 깨지면 |
 |---|---|---|
-| 멱등 키·Redis·UNIQUE + 사용자 행 잠금으로 예약 직렬화. 같은 사용자·종목의 접수불명 주문, 또는 같은 사용자·계좌·전략·종목에 오늘(KST) 낸 주문번호 있는 submitted·partial 이 있으면 다른 신호도 보류 | `OrderExecutor` | 같은 신호 이중 주문 / 체결 미기록 포지션으로 이중 매도·매수 |
+| 멱등 키·Redis·UNIQUE + 사용자 행 잠금으로 예약 직렬화. 같은 사용자·종목의 접수불명 주문, 또는 같은 사용자·계좌·전략·종목에 오늘(KST) 낸 주문번호 있는 미완료 주문(pending 포함)이 있으면 다른 신호도 보류 | `OrderExecutor` | 같은 신호 이중 주문 / 체결 미기록 포지션으로 이중 매도·매수 |
 | 러너가 판단에 쓴 이 전략·종목 보유수량을 `place`·`execute` 필수 인자(`heldQty`)로 넘기고, 예약 트랜잭션에서 미완료 주문 검사 **뒤에** 읽은 장부와 다르면 보류. 순서는 `Fills.record` 의 상태·포지션 단일 트랜잭션에 기댄다 | `OrderExecutor`·`BaseRunner.place` | 판단 뒤 기록된 체결로 낡은 수량 주문(리밸런싱 이중 매수·초과 매도) |
 | 접수 결과는 조회 전에 독립 커밋. 명시적 거절과 주문 POST 전 실패(`OrderNotSent` — 토큰·hashkey 확보, 인터럽트 제외; critical `order_not_sent` 알림)만 rejected, 주문번호 누락·HTTP 5xx/408·주문 POST 의 연결 장애는 pending 유지 + critical. 5xx 중 본문 JSON `rt_cd`="1"·`msg_cd` ∈ `ORDER_REJECTED_ON_5XX`(주문 POST 에서 실측한 코드만 — IGW00002 계좌·앱키 불일치, 2026-11-16 HTTP 500)만 거절. 유량제한 재시도는 본문 `msg_cd` 로 EGW00201(모든 요청)·EGW00215(조회만 — 주문 POST 는 재시도 없음) | `OrderExecutor`·`beforeOrderPost`·`KisClient.requestPage` | 체결됐을 주문을 거부로 확정 → 장부 어긋남 / 미전송 주문이 접수불명으로 종목 보류 / 주문 재전송 |
 | 체결 조회 실패는 미체결(0)로 — 전량 체결로 간주 금지 | `OrderExecutor.resolveFill` | filled 확정 후 정합 대상에서 빠져 영구 오염 |
 | 정합은 **증분만** 기록, 접수불명은 주문일 주문 목록의 유일 후보로 주문번호 회수, 아니면 잔고 교차확인(KIS vts)으로만 — 매수는 미기록 체결 배정, 매도는 주문일 뒤 "잔고 == 장부 순보유" 판정만(매도 체결은 추정·기록 금지), 5분 유예. 잔고 조회 실패·단가 불명은 보유 없음·접수불명이 아니라 판단 불가 — 알림·기록 없이 errors 로 센다 | `Reconciler` | 중복 가산 / 전송 중 주문 오판 |
-| 정합의 접수불명 대상 = `OrderExecutor` 가 신규 주문을 막는 집합(주문번호 없는 pending·submitted·partial). 네 술어(정합 open·stale, 실행기 unknown·live) 모두 `closed_at is null` 이고 한쪽만 바꾸지 않는다. 미완료 보류(주문번호 있음·당일)는 정합 open 대상의 부분집합이어야 하고, live 의 당일 한정은 유지 — 종결은 근거가 있을 때만이라 소멸 주문도 비종결로 남을 수 있어 풀면 영구 보류 | `Reconciler`·`OrderExecutor` | 일부 회수된 주문이 정합·알림 없이 그 종목 주문만 영구 보류 |
+| 정합의 접수불명 대상 = `OrderExecutor` 가 신규 주문을 막는 집합(주문번호 없는 pending·submitted·partial). 네 술어(정합 open·stale, 실행기 unknown·live)는 `OrderSql` 상수로만 쓴다 — 미완료·미종결을 주문번호 유무로만 가른다(번호 있는 pending 도 open). 미완료 보류(주문번호 있음·당일)는 정합 open 대상의 부분집합이어야 하고, live 의 당일 한정은 유지 — 종결은 근거가 있을 때만이라 소멸 주문도 비종결로 남을 수 있어 풀면 영구 보류 | `Reconciler`·`OrderExecutor` | 일부 회수된 주문이 정합·알림 없이 그 종목 주문만 영구 보류 |
 | 주문 예약에 실제 주문 클라이언트의 계좌 키를 기록하고, REST·잔고·실시간 통보는 일치하는 계좌에만 반영. 미확인 기존 주문은 자동 정합 보류 | `OrderExecutor`·`Reconciler`·`FillNoticeApplier` | 계좌가 다른 같은 주문번호를 오인 |
 | KIS 모의 잔고 추정(매수 배정·종결 근거 ④)은 그 사용자의 **모든** 주문 계좌 키가 이 주문의 키와 같고(NULL·다른 키가 하나라도 있으면 차단 — 주문은 지워지지 않아 영구. 예외 V8 의 키 NULL 행 삭제는 먼저 그 사용자에게 아래 표시를 세워 차단을 옮겼다) `kis_balance_reconcile_blocked`=false·`users.broker`=kis 일 때만, 반영 직전 사용자 행 잠금 아래 재확인. 표시는 V2 트리거가 `users.broker`·DB 자격증명 변경 때 세웠고 V6 에서 트리거·컬럼을 지웠다 — 이미 선 표시는 남아 계속 차단하고 새로 서지 않는다. 계좌는 시크릿 교체로 바뀌므로 계좌 변경 방어는 계좌 키 이력이 맡는다. 구멍: 같은 계좌번호의 재신청·초기화(키 같음), 엔진 밖에서 생긴 보유(kisProbe 주문 등) | `Reconciler.paperBalanceAllowed`·Flyway V2·V6 | 이전 장부와 새 계좌 잔고 혼합 |
 | KIS 모의 잔고에서 기존 체결의 순보유(매수 − 매도)를 차감하고, 순보유가 음수이거나 잔고 조회 전후 기록 매도가 달라지면 추정 보류. 알려진 구멍: 같은 종목에 미기록 매수·매도가 같은 수량이면 잔고 == 장부라 구분 못 함 | `Reconciler` | 매도 이력 이후 신규 체결 누락 / 근거 없는 매수 기록 |
@@ -55,10 +55,10 @@ paths:
 | 서로 다른 주문이 같은 사용자·계좌·전략·종목의 포지션을 갱신하면 DB 트랜잭션 잠금으로 커밋까지 직렬화(첫 생성 포함), 잠금 뒤 체결 수량 재확인 | `Fills.record` | 보유수량·평단 갱신 유실 |
 | 포지션 조회·리스크·화면 잔고 대체 조회는 활성 주문 계좌에 한정. 키 NULL(계좌 미상) 행은 V8 에서 지웠고 새로 만드는 경로가 없다 — NULL 을 다루는 분기는 남겨 둔다 | `Fills`·러너·`RiskManager`·`TradingController` | 이전 계좌 수량·평단으로 주문 |
 | 0 이하 현재가는 "시세 없음" — 손절·익절 판정에 쓰지 않는다 | 러너·`RiskManager` | −100% 로 오독해 전량 청산 |
-| 시장데이터 미적재(`MarketDataNotLoaded`)면 그 틱의 신규 매수·리밸런싱은 주문 없이 중단 + critical 에피소드 1회(국면·계획·시드 플래그 각각, 자기 경로가 정상 반환하면 초기화). `dataReadyBy`(10:30 KST, 미실측) 전 T-1 만 빈 경우(kind 가 일봉·거래일·가격·지수이고 그 앞 창이 모두 알려짐)는 경보 없이 대기. 리스크오프 청산(MDD·레짐)은 시장데이터 없이 `heldPositions()` 전체, 정기 리밸런싱도 `heldPositions()` 전체(후보풀 밖 보유는 목표 0 → 청산), 손절·익절은 이력 없이도 동작 | `RebalanceRunner`·`StrategyRunner`·`Runners.awaitingPreviousDay` | 모르는 데이터로 매매 / 데이터 공백 중 킬스위치 무력화 / 풀에서 밀려난 종목 영구 잔류 / 경보 누락·매분 폭주 |
+| 시장데이터 미적재(`MarketDataNotLoaded`)면 그 틱의 신규 매수·리밸런싱은 주문 없이 중단 + critical 에피소드 1회(국면·계획·시드 플래그 각각, 자기 경로가 정상 반환하면 초기화). `dataReadyBy`(10:30 KST, 미실측) 전 T-1 만 빈 경우(kind 가 일봉·거래일·가격·지수이고 그 앞 창이 모두 알려짐)는 경보 없이 대기. 리스크오프 청산(MDD·레짐)은 시장데이터 없이 `heldPositions()` 전체, 정기 리밸런싱도 `heldPositions()` 전체(후보풀 밖 보유는 목표 0 → 청산), 손절·익절은 이력 없이도 동작. 단일종목 시드는 KST 날짜마다 다시 — 전날 시드로 신호를 내지 않는다 | `RebalanceRunner`·`StrategyRunner`·`Runners.awaitingPreviousDay` | 모르는 데이터로 매매 / 데이터 공백 중 킬스위치 무력화 / 풀에서 밀려난 종목 영구 잔류 / 경보 누락·매분 폭주 / 기동 뒤 일봉이 빠진 시계열로 신호 |
 | 주문 순서: 실전 게이트(KIS prod·토스) → 정지/CB 게이트 → 실행기 | `BaseRunner.place` | 승인 없는 실전 주문 / CB 중 시장가 |
 | 타임아웃·종료로 버려진 틱은 주문하지 않는다(표식 검사 — 인터럽트는 `catch (e: Exception)` 가 삼킨다) | `BaseRunner.tickAborted` | 겹친 틱 이중 배분 / 정지 후 주문 |
-| start·stop·피드 동기화는 직렬(`@Synchronized`) — 제어 메시지는 각자 다른 스레드로 온다(`resolve_order` 는 `@Synchronized` 가 아니라 주문 정합 락으로 직렬화) | `EngineRuntime`·`KisRealtime` | 정지한 전략이 계속 매매 / 추적 안 되는 WS 리스너 |
+| start·stop·피드 동기화는 직렬(`@Synchronized`) — 제어 메시지는 각자 다른 스레드로 온다(`resolve_order` 는 `@Synchronized` 가 아니라 주문 정합 락으로 직렬화). 러너가 정지 요청 없이 끝나면 락 밖 원자적 제거로 목록·활성 집합에서 빼고 critical `runner_exited`(stop 이 락을 쥔 채 join 한다). 엔진이 띄우지 못하거나(게이트 차단·평가 실패) 잃은 전략은 live → backtested(live 일 때만, 비소유자 전략 제외) | `EngineRuntime`·`KisRealtime` | 정지한 전략이 계속 매매 / 추적 안 되는 WS 리스너 / 끝난 러너가 재시작을 막고 화면은 "실행 중" |
 
 - 테스트는 가짜 증권사만. 엔진 테스트는 `quantfolio.engine.autostart=false`(test `config/application.yml`) — 켜면 다른 테스트의 live 전략을 복구해 주문을 낸다. `todayOrderTime()` 을 쓰는 정합 테스트는 KST 00:00~00:05:30 에 사유와 함께 skip 으로 표시된다(실패 아님).
 

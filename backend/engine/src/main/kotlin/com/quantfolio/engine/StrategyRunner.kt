@@ -13,10 +13,11 @@ import org.slf4j.LoggerFactory
 import java.math.BigDecimal
 import java.math.MathContext
 import java.time.Duration
+import java.time.LocalDate
 import java.time.ZoneOffset
 
 /**
- * 단일종목 live 전략 실행기(원본 `engine/runner.py`): 과거 일봉 시드 → 30초마다 현재가로 오늘 봉 갱신 → 신호 평가 → 주문.
+ * 단일종목 live 전략 실행기(원본 `engine/runner.py`): 과거 일봉 시드(KST 날짜마다) → 30초마다 현재가로 오늘 봉 갱신 → 신호 평가 → 주문.
  * 우선순위: 리스크 손절(RiskLimit) → config 익절/손절/트레일링 → 신호. 신호는 백테스트와 같은 [Signals].
  * 현재가는 실시간 캐시 우선, 없으면 REST. 0 이하·결측은 "유효 시세 없음"으로 그 틱을 건너뛴다(0 으로 흘리면 −100% 폭락으로 오독).
  */
@@ -29,7 +30,8 @@ class StrategyRunner(strategyId: Int, ctx: RunnerContext) : BaseRunner(strategyI
 
     private var bars: List<Bar> = emptyList()
     private var ohlc = false
-    private var seeded = false
+    /** 마지막으로 시드한 KST 날짜 — 러너는 몇 달 살아 있어 날짜가 바뀌면 다시 읽는다(안 그러면 기동 뒤 일봉이 빠진 시계열로 신호를 낸다). */
+    private var seededOn: LocalDate? = null
     private var gapAlerted = false
     private lateinit var symbol: String
 
@@ -49,15 +51,19 @@ class StrategyRunner(strategyId: Int, ctx: RunnerContext) : BaseRunner(strategyI
         val end = ctx.clock.instant()
         val start = end.minus(Duration.ofDays(needBars * 4L * 2))
         ctx.market.coverage.require(symbol, end.minus(Duration.ofDays(needBars * 3L)).atZone(ZoneOffset.UTC).toLocalDate(), ctx.common.lastBusinessDay())
-        bars = barsWithBackfill(symbol, start, end, needBars + 1, "시드")
-        seeded = true
+        bars = localBars(symbol, start, end, needBars + 1, "시드")
     }
 
-    /** 시드 시도. 못 했으면 false - 이력 없이도 리스크 손절·익절은 현재가·평단만으로 계속 동작한다. */
+    /**
+     * 오늘(KST) 시드 시도. 못 했으면 false - 이력 없이도 리스크 손절·익절은 현재가·평단만으로 계속 동작한다.
+     * 날짜가 바뀌면 전날 시드는 쓰지 않는다 - 새 날의 시드가 될 때까지 신호 매매는 멈춘다(dataReadyBy 전 T-1 대기도 같은 경로).
+     */
     private fun trySeed(): Boolean {
-        if (seeded) return true
+        val today = MarketClock.todayKst(ctx.clock)
+        if (seededOn == today) return true
         try {
             seed()
+            seededOn = today
             gapAlerted = false
         } catch (e: MarketDataNotLoaded) {
             if (awaitingPreviousDay(e)) {
@@ -66,7 +72,7 @@ class StrategyRunner(strategyId: Int, ctx: RunnerContext) : BaseRunner(strategyI
                 alertGap(e)
             }
         }
-        return seeded
+        return seededOn == today
     }
 
     /** 시장데이터 미적재 critical - 에피소드당 한 번, 시드가 성공하면 초기화. */

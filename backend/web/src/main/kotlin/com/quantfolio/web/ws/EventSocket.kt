@@ -1,5 +1,6 @@
 package com.quantfolio.web.ws
 
+import com.quantfolio.common.QuantfolioProperties
 import com.quantfolio.common.RedisKeys
 import com.quantfolio.web.auth.SESSION_COOKIE
 import com.quantfolio.web.auth.SessionStore
@@ -43,7 +44,10 @@ class EventSocket(
         override fun beforeHandshake(req: ServerHttpRequest, res: ServerHttpResponse, handler: WebSocketHandler, attrs: MutableMap<String, Any>): Boolean {
             val sid = req.headers["Cookie"].orEmpty().flatMap { it.split(";") }.map { it.trim() }
                 .firstOrNull { it.startsWith("$SESSION_COOKIE=") }?.substringAfter('=')
-            sessions.userId(sid)?.let { attrs[USER_ID] = it }
+            sessions.userId(sid)?.let {
+                attrs[USER_ID] = it
+                attrs[SESSION_ID] = sid!!
+            }
             return true
         }
 
@@ -58,7 +62,13 @@ class EventSocket(
         }
         val out = ConcurrentWebSocketSessionDecorator(session, 10_000, 1 shl 20)
         val topic = ChannelTopic(RedisKeys.engineEvents(userId))
+        val sid = session.attributes[SESSION_ID] as String
         val listener = MessageListener { message, _ ->
+            // 로그아웃·만료된 세션엔 더 보내지 않는다 — 프론트는 4401 로 재연결을 멈추고 로그인 화면에 간다
+            if (!sessions.isActive(sid, userId)) {
+                runCatching { out.close(CloseStatus(4401)) }
+                return@MessageListener
+            }
             val text = String(message.body)
             val valid = runCatching { json.readTree(text) }.isSuccess
             if (valid && out.isOpen) runCatching { out.sendMessage(TextMessage(text)) }.onFailure { log.warn("WS 중계 오류: {}", it.message) }
@@ -74,14 +84,16 @@ class EventSocket(
 
     private companion object {
         const val USER_ID = "user_id"
+        const val SESSION_ID = "session_id"
     }
 }
 
 @Configuration(proxyBeanMethods = false)
 @EnableWebSocket
-class WebSocketConfig(private val socket: EventSocket) : WebSocketConfigurer {
-    // 원본처럼 Origin 검사 없음 — 쿠키가 SameSite=lax 라 타 사이트 핸드셰이크엔 세션이 실리지 않는다.
+class WebSocketConfig(private val socket: EventSocket, private val props: QuantfolioProperties) : WebSocketConfigurer {
+    // 같은 출처(프록시 뒤면 forwarded 헤더 기준 — REST CORS 와 같은 판정) + 프론트 오리진만. 원본은 `*` 였다 —
+    // SameSite=lax 는 같은 사이트의 다른 포트·서비스에서 연 핸드셰이크에 쿠키를 실어 보낸다(교차 출처 WS 가로채기).
     override fun registerWebSocketHandlers(registry: WebSocketHandlerRegistry) {
-        registry.addHandler(socket, "/ws").addInterceptors(socket.auth).setAllowedOriginPatterns("*")
+        registry.addHandler(socket, "/ws").addInterceptors(socket.auth).setAllowedOrigins(props.frontendOrigin)
     }
 }

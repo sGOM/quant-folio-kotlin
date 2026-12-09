@@ -41,4 +41,13 @@ interface StrategyRepository : JpaRepository<Strategy, Int> {
     @org.springframework.data.jpa.repository.Modifying
     @org.springframework.data.jpa.repository.Query("update Strategy s set s.status = 'backtested', s.updatedAt = CURRENT_TIMESTAMP where s.id = :id and s.status = 'draft'")
     fun markBacktested(id: Int): Int
+
+    /**
+     * 엔진이 띄우지 못했거나(실전 게이트) 잃은(러너 종료) 전략을 live 에서 내린다 — web 정지와 같은 backtested. live 일 때만 바꿔
+     * 그사이 사람이 바꾼 상태는 덮지 않는다. 엔진은 트랜잭션 밖에서 부르므로 메서드가 자기 트랜잭션을 연다.
+     */
+    @org.springframework.transaction.annotation.Transactional
+    @org.springframework.data.jpa.repository.Modifying
+    @org.springframework.data.jpa.repository.Query("update Strategy s set s.status = 'backtested', s.updatedAt = CURRENT_TIMESTAMP where s.id = :id and s.status = 'live'")
+    fun markNotRunning(id: Int): Int
 }

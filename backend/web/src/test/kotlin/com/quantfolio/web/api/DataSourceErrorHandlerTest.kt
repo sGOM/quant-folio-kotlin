@@ -11,6 +11,7 @@ import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.test.context.TestConfiguration
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
 import org.springframework.context.annotation.Import
+import org.springframework.test.json.JsonCompareMode
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.get
 import org.springframework.web.bind.annotation.GetMapping
@@ -40,7 +41,7 @@ class DataSourceErrorHandlerTest(@Autowired private val mvc: MockMvc) {
             content {
                 json(
                     """{"detail":"외부 데이터 소스를 사용할 수 없습니다.","source":"krx","cause":"SourceUnavailableError","retryable":true}""",
-                    true,
+                    JsonCompareMode.STRICT,
                 )
             }
         }
@@ -53,7 +54,7 @@ class DataSourceErrorHandlerTest(@Autowired private val mvc: MockMvc) {
             content {
                 json(
                     """{"detail":"외부 데이터 소스 요청이 잘못됐습니다.","source":"dart","cause":"SourceRequestError","retryable":false}""",
-                    true,
+                    JsonCompareMode.STRICT,
                 )
             }
         }
@@ -66,7 +67,7 @@ class DataSourceErrorHandlerTest(@Autowired private val mvc: MockMvc) {
             content {
                 json(
                     """{"detail":"시장데이터가 적재되지 않았습니다.","kind":"price_ticks","key":"005930","missing":[{"start":"2024-01-02","end":"2024-01-03"}]}""",
-                    true,
+                    JsonCompareMode.STRICT,
                 )
             }
         }

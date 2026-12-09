@@ -856,12 +856,14 @@ export interface Position {
 /** 엔진 실시간 알림(WS "alert" 이벤트)의 사유 코드. */
 export type AlertCode =
   | "runner_failures"
+  | "runner_exited"
   | "pit_fallback"
   | "mdd_kill"
   | "factor_outage"
   | "fill_quality_drift"
   | "slippage_calibration_proposed"
   | "ohlcv_ingest_failure_rate"
+  | "snapshot_ingest_failure_rate"
   | "db_backup_failed"
   | "db_backup_stale"
   | "db_backup_s3_upload_failed"
@@ -878,7 +880,20 @@ export type AlertCode =
   | "order_unresolved"
   | "order_modified_externally"
   | "order_resolved_manually"
-  | "order_resolve_rejected";
+  | "order_resolve_rejected"
+  | "oversell_clamped"
+  | "market_data_not_loaded"
+  | "panic_overlay_unsupported"
+  | "krx_holidays_missing"
+  | "db_backup_copy_failed"
+  | "official_ingest_failure"
+  | "dividend_ingest_failure"
+  | "kis_master_outage"
+  | "dart_backfill_failure"
+  | "buyback_collect_failure"
+  | "buyback_judge_pending"
+  | "news_ingest_failure"
+  | "monthly_data_review";
 
 /** 알림 심각도. critical=파국/치명, warning=주의(자동 폴백 등). */
 export type AlertSeverity = "warning" | "critical";

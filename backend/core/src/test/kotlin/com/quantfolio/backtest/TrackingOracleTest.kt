@@ -8,6 +8,7 @@ import tools.jackson.databind.json.JsonMapper
 import tools.jackson.module.kotlin.convertValue
 import java.time.LocalDate
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /** 트래킹·체결 정합·캘리브레이션 정답지(tools/oracle/gen_tracking.py → tracking.json) 대조. */
 class TrackingOracleTest {
@@ -64,6 +65,20 @@ class TrackingOracleTest {
         params.forEachIndexed { i, (scale, turnover, minSample) ->
             val out = FillQuality.compute(orders, panel, 0.0005, scale, minSample = minSample, annualTurnover = turnover)
             Oracle.assertDeep(data.get("fill_quality").get(i), out, path = "fq[$i]")
+            // 타입 뷰가 compute 가 내는 키를 그대로 읽는다(키 오타면 기본값·null 로 조용히 빠진다)
+            val f = FillQualitySummary.of(out)
+            val m1All = (out["m1_exec"] as Map<*, *>)["all"] as Map<*, *>
+            assertEquals((out["sample"] as Map<*, *>)["n_orders"], f.nOrders)
+            assertEquals(minSample, f.minSample)
+            assertEquals((out["grades"] as Map<*, *>)["m1_exec"], f.m1Grade)
+            assertEquals((out["grades"] as Map<*, *>)["m3_total"], f.m3Grade)
+            assertEquals(m1All["n"], f.m1N)
+            assertEquals(m1All["median"], f.m1Median)
+            assertEquals(m1All["mean"], f.m1Mean)
+            assertEquals((out["assumptions"] as Map<*, *>)["backtest_slip_bps"], f.backtestSlipBps)
+            assertEquals((out["annualized_drag"] as Map<*, *>)["drag_diff_pct_per_yr"], f.dragDiffPctPerYr)
+            if (turnover != null) kotlin.test.assertNotNull(f.dragDiffPctPerYr)
+            assertTrue(f.nOrders > 0 && f.backtestSlipBps != null && f.m1Median != null)
         }
     }
 
