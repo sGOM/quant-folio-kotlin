@@ -79,6 +79,10 @@ object RedisKeys {
     const val BUYBACK_COLLECT_LOCK = "lock:buyback_collect"
     const val BUYBACK_COLLECT_LOCK_TTL_SECONDS = 60L
 
+    /** 같은 전략의 백테스트 동시 실행 방지(중복 클릭이 같은 시행을 두 번 저장해 DSR 시행 수를 부풀린다). 원본에 없는 새 키. [withRenewingLockOrElse] 로 연장. */
+    fun backtestLock(strategyId: Int): String = "lock:backtest:$strategyId"
+    const val BACKTEST_LOCK_TTL_SECONDS = 60L
+
     /** 워커 배치별 마지막 실행 시각(ISO instant) — 기동 시 놓친 배치 판정용. 원본에 없는 새 키. */
     fun workerLastRun(job: String): String = "worker:last_run:$job"
 

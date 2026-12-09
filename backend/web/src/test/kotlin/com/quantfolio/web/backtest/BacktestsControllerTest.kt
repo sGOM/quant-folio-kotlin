@@ -60,6 +60,7 @@ class BacktestsControllerTest(
     @Autowired private val backtests: BacktestRepository,
     @Autowired private val ticks: PriceTickStore,
     @Autowired private val clock: Clock,
+    @Autowired private val redis: org.springframework.data.redis.core.StringRedisTemplate,
 ) {
     @MockitoBean lateinit var coverage: LocalOhlcvCoverage // 로컬 시세 커버리지 점검은 통과(적재는 seed 가 한다)
     @Qualifier("local") @MockitoBean lateinit var snapshots: SnapshotSource
@@ -113,6 +114,28 @@ class BacktestsControllerTest(
         assertEquals(body.get("result").get("total_return").asDouble(), body.get("total_return").asDouble(), 1e-6)
         assertEquals(StrategyStatus.backtested, strategies.findById(s.id!!).get().status)
         assertTrue(backtests.existsById(body.get("id").asInt()))
+    }
+
+    @Test
+    fun concurrentRunOfSameStrategyIs409AndSavesNothing() {
+        val me = Me()
+        val code = sym()
+        seed(code, LocalDate.of(2023, 1, 2), 260, 3)
+        val s = me.strategy(mapOf("type" to "sma_crossover", "symbol" to code, "fast" to 5, "slow" to 20))
+        val key = com.quantfolio.common.RedisKeys.backtestLock(s.id!!)
+        redis.opsForValue().set(key, "other-run") // 다른 요청이 실행 중
+        try {
+            run(me, s, "2023-01-02", "2023-12-29").andExpect {
+                status { isConflict() }
+                jsonPath("$.detail") { value("이 전략의 백테스트가 이미 실행 중입니다. 끝난 뒤 다시 시도하세요.") }
+            }
+            assertTrue(backtests.findByStrategyIdOrderByIdDesc(s.id!!).isEmpty())
+            assertEquals("other-run", redis.opsForValue().get(key)) // 남의 락을 지우지 않는다
+        } finally {
+            redis.delete(key)
+        }
+        run(me, s, "2023-01-02", "2023-12-29").andExpect { status { isCreated() } }
+        assertEquals(null, redis.opsForValue().get(key)) // 끝나면 풀린다
     }
 
     @Test
