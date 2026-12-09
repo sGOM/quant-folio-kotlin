@@ -879,7 +879,20 @@ export type AlertCode =
   | "order_unresolved"
   | "order_modified_externally"
   | "order_resolved_manually"
-  | "order_resolve_rejected";
+  | "order_resolve_rejected"
+  | "oversell_clamped"
+  | "market_data_not_loaded"
+  | "panic_overlay_unsupported"
+  | "krx_holidays_missing"
+  | "db_backup_copy_failed"
+  | "official_ingest_failure"
+  | "dividend_ingest_failure"
+  | "kis_master_outage"
+  | "dart_backfill_failure"
+  | "buyback_collect_failure"
+  | "buyback_judge_pending"
+  | "news_ingest_failure"
+  | "monthly_data_review";
 
 /** 알림 심각도. critical=파국/치명, warning=주의(자동 폴백 등). */
 export type AlertSeverity = "warning" | "critical";

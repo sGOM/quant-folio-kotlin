@@ -54,6 +54,19 @@ const CODE_LABEL: Record<string, string> = {
   order_modified_externally: "주문 외부 정정",
   order_resolved_manually: "주문 수동 정리",
   order_resolve_rejected: "주문 수동 정리 거부",
+  oversell_clamped: "초과 매도 보정",
+  market_data_not_loaded: "시장데이터 미적재",
+  panic_overlay_unsupported: "패닉 오버레이 실거래 미지원",
+  krx_holidays_missing: "KRX 휴장일 목록 누락",
+  db_backup_copy_failed: "DB 백업 사본 복사 실패",
+  official_ingest_failure: "공식 일봉 적재 실패",
+  dividend_ingest_failure: "배당 적재 실패",
+  kis_master_outage: "KIS 종목마스터 적재 실패",
+  dart_backfill_failure: "OpenDART 재무 백필 실패",
+  buyback_collect_failure: "자사주 공시 수집 실패",
+  buyback_judge_pending: "자사주 공시 판정 보류",
+  news_ingest_failure: "뉴스 적재 실패",
+  monthly_data_review: "월간 데이터 점검",
 };
 
 /**

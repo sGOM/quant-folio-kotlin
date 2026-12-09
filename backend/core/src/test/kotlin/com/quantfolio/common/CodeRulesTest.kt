@@ -309,7 +309,25 @@ class CodeRulesTest {
         assertEquals(listOf(1, 1, 0, 0, 0, 1, 1), guards.map { unguardedCatchAlls(lines(*it.toTypedArray())).size })
     }
 
+    /** 백엔드가 내는 알림 코드마다 프론트 라벨(`AlertCenter.CODE_LABEL`)·타입(`api.ts AlertCode`)이 있어야 한다 — 없으면 화면엔 "엔진 알림"으로만 보인다. */
+    @Test
+    fun alertCodesHaveFrontendLabels() {
+        val codes = mainFiles().flatMap { (_, src) ->
+            PUBLISH_CALL.findAll(src).mapNotNull { SNAKE_LITERAL.findAll(it.groupValues[1]).lastOrNull()?.groupValues?.get(1) } +
+                OUTAGE_ALERT.findAll(src).map { it.groupValues[1] }
+        }.toSortedSet()
+        assertTrue("order_unconfirmed" in codes && "kis_master_outage" in codes, "알림 코드 추출 실패: $codes")
+        val labels = backend.resolve("../frontend/components/AlertCenter.tsx").readText()
+        val types = backend.resolve("../frontend/lib/api.ts").readText()
+        val missing = codes.filter { !Regex("""\b$it:""").containsMatchIn(labels) || "\"$it\"" !in types }
+        assertTrue(missing.isEmpty(), "프론트 AlertCenter.CODE_LABEL·api.ts AlertCode 에 없는 알림 코드: $missing")
+    }
+
     companion object {
+        private val PUBLISH_CALL = Regex("""\.publish\((.*?)\)\s*\n""", RegexOption.DOT_MATCHES_ALL)
+        private val OUTAGE_ALERT = Regex("""withOutageAlert\("([a-z_]+)"""")
+        private val SNAKE_LITERAL = Regex("\"([a-z][a-z0-9_]+)\"")
+
         /** 로컬 시장데이터만 읽는 경로: 전략(백테스트·리밸런싱·유니버스·패닉·달력·심볼·배치) + UI 계산(지표·스크리너·추천 — 미적재 409). */
         private val STRATEGY_PATH_FILES = setOf(
             "BacktestRunner.kt", "PortfolioBacktest.kt", "RebalanceRunner.kt", "Runners.kt", "PanicService.kt", "MarketCalendar.kt",

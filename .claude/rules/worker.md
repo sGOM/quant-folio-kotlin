@@ -17,6 +17,7 @@ paths:
 - DB 적재는 **자체 트랜잭션(REQUIRES_NEW)** — 호출자(체결 기록 등) 롤백에 알림이 휩쓸리지도, 알림 실패가 체결을 롤백시키지도 않는다.
 - 상태형 경보(매 주기 재발하는 것)는 **dedup 창**을 준다. 값은 원본 값 그대로다(코드 주석) — 바꾸면 알림 피로/누락이 생긴다.
 - 전역 알림은 `user_id = null`, `strategy_id = 0`. `alerts.user_id` 는 users FK 라 임의 id 로는 적재가 실패한다.
+- 새 알림 코드는 프론트 `AlertCenter.CODE_LABEL`·`api.ts AlertCode` 에도 넣는다 — 없으면 화면엔 "엔진 알림"뿐이다(`CodeRulesTest.alertCodesHaveFrontendLabels`, 2026-12-09 12개 누락 발견).
 - 이벤트 페이로드는 원본 `json.dumps` 문자열 그대로(`pyJsonDumps`, ensure_ascii) — 엔진·프론트가 같은 채널을 공유.
 
 ## 함정

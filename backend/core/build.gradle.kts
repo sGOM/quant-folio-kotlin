@@ -26,6 +26,8 @@ dependencies {
 // CodeRulesTest 는 전 모듈 main 소스를 grep 한다 — 다른 모듈만 바뀌어도 다시 돌게 입력으로 잡는다.
 tasks.test {
     inputs.files(fileTree(rootDir) { include("*/src/main/**/*.kt") }).withPropertyName("allMainSources")
+    // 알림 코드 라벨 검사(alertCodesHaveFrontendLabels)가 읽는 프론트 파일.
+    inputs.files(rootDir.resolve("../frontend/components/AlertCenter.tsx"), rootDir.resolve("../frontend/lib/api.ts")).withPropertyName("alertLabelFiles")
 }
 
 allOpen {
