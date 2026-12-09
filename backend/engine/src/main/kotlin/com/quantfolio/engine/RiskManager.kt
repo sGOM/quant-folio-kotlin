@@ -30,7 +30,10 @@ class RiskManager(
 
     private data class Aggregate(val qty: BigDecimal, val avgPrice: BigDecimal)
 
-    /** 매수: 관리종목·정리매매 차단 → max_position_size(계좌 합산 보유가치 대비) 안에서 수량 산정. */
+    /**
+     * 매수: 관리종목·정리매매 차단 → max_position_size(계좌 합산 보유 **원가** = 수량 × 평단 대비) 안에서 수량 산정.
+     * 시가가 아니라 원가다(원본 `risk.py:64` 같음) — 오른 종목은 한도 사용분이 시가보다 적게 잡힌다.
+     */
     fun evaluateBuy(userId: Int, strategyId: Int, symbol: String, price: BigDecimal, desiredCash: BigDecimal, accountKey: String): Decision {
         if (price.signum() <= 0) return Decision(false, 0, "유효하지 않은 가격")
         ManagementBlock.reason(master.latest(symbol), MarketClock.todayKst(clock))?.let { return Decision(false, 0, it) }
